@@ -5,3 +5,4 @@ edition = "2024"
 
 [dependencies]
 rosp-contracts = { path = "../../contracts" }
+sha1 = "0.10"

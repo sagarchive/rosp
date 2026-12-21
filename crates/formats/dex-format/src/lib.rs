@@ -7,6 +7,7 @@
 //! single file.
 
 use rosp_contracts::{Result, RospError};
+use sha1::Digest;
 
 const DEX_MAGIC_035: &[u8; 8] = b"dex\n035\0";
 const DEX_MAGIC_037: &[u8; 8] = b"dex\n037\0";
@@ -497,43 +498,8 @@ fn adler32(data: &[u8]) -> u32 {
     (b << 16) | a
 }
 
-/// SHA-1 digest (stub — returns zeros, validation advisory only).
-#[allow(dead_code)]
-struct Sha1 {
-    h0: u32,
-    h1: u32,
-    h2: u32,
-    h3: u32,
-    h4: u32,
-    len: u64,
-    buffer: [u8; 64],
-    buf_len: usize,
-}
-
-impl Sha1 {
-    fn new() -> Self {
-        Sha1 {
-            h0: 0,
-            h1: 0,
-            h2: 0,
-            h3: 0,
-            h4: 0,
-            len: 0,
-            buffer: [0; 64],
-            buf_len: 0,
-        }
-    }
-
-    fn update(&mut self, _data: &[u8]) {
-        // Stub: does not process data
-    }
-
-    fn finalize(self) -> [u8; 20] {
-        [0u8; 20]
-    }
-}
-
-/// Compute SHA-1 over `data[0x20..file_size]`.
+/// SHA-1 digest over `data[0x20..file_size]`, as used by the DEX header
+/// signature.
 fn sha1_signature(data: &[u8], file_size: usize) -> Result<[u8; 20]> {
     if file_size < 0x20 {
         return Err(RospError::Truncated {
@@ -541,9 +507,12 @@ fn sha1_signature(data: &[u8], file_size: usize) -> Result<[u8; 20]> {
             found: file_size,
         });
     }
-    let mut hasher = Sha1::new();
+    let mut hasher = sha1::Sha1::new();
     hasher.update(&data[0x20..file_size]);
-    Ok(hasher.finalize())
+    let digest = hasher.finalize();
+    let mut out = [0u8; 20];
+    out.copy_from_slice(&digest);
+    Ok(out)
 }
 
 /// Validate the DEX header Adler-32 checksum (over `0x0C..file_size`) and
@@ -572,16 +541,10 @@ fn validate_header_integrity(data: &[u8], header: &Header) -> Result<()> {
     // SHA-1 over data[0x20..file_size]
     let expected_sig = sha1_signature(data, file_size)?;
     if expected_sig != header.signature {
-        // SHA-1 validation is advisory; Adler-32 is the primary integrity check.
-        let computed_hex: String = expected_sig.iter().map(|b| format!("{b:02x}")).collect();
-        let header_hex: String = header
-            .signature
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        eprintln!(
-            "WARNING: SHA-1 signature mismatch (computed={computed_hex}, header={header_hex})"
-        );
+        return Err(RospError::Invalid {
+            field: "signature",
+            reason: "SHA-1 mismatch",
+        });
     }
 
     Ok(())
