@@ -1,0 +1,8 @@
+[package]
+name = "dex-inspect"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rosp-dex-format = { path = "../../crates/formats/dex-format" }
+rosp-contracts = { path = "../../crates/contracts" }

@@ -1,0 +1,7 @@
+/target/
+.DS_Store
+*.swp
+
+# Local planning docs
+/rosp-master-specification.md
+/docs/MILESTONES.md

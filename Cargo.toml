@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/contracts",
+    "crates/formats/dex-format",
+    "crates/formats/apk-format",
+    "tools/dex-inspect",
+    "tools/apk-inspect",
+]

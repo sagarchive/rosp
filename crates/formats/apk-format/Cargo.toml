@@ -1,0 +1,8 @@
+[package]
+name = "rosp-apk-format"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rosp-contracts = { path = "../../contracts" }
+rosp-dex-format = { path = "../dex-format" }
