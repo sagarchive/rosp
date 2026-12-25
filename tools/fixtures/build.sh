@@ -52,4 +52,9 @@ compile coretest ""
 cp "$work/coretest/classes.dex" "$out/coretest.dex"
 # Reference output from the JVM.
 java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Xss512k -cp "$work/coretest/classes" org.rosp.coretest.Main > "$out/coretest.expected"
+
+compile bench ""
+cp "$work/bench/classes.dex" "$out/bench.dex"
+# Times differ from run to run; answers must not.
+java -cp "$work/bench/classes" org.rosp.bench.Main | grep '^bench' > "$out/bench.expected"
 ls -l "$out"

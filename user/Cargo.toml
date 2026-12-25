@@ -5,6 +5,8 @@ members = ["rt", "system", "apphost", "selftest", "btprobe"]
 [profile.release]
 panic = "abort"
 strip = true
+lto = "fat"
+codegen-units = 1
 
 [profile.dev]
 panic = "abort"

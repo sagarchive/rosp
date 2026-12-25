@@ -11,7 +11,6 @@ mod net;
 mod process;
 mod virtio;
 
-use alloc::vec::Vec;
 use arch::{Frame, Gic, Mmio, TIMER_IRQ};
 use core::cell::UnsafeCell;
 use mm::virt;
@@ -24,8 +23,19 @@ use rosp_kcore::frames::{Frames, PAGE};
 use rosp_kcore::log::{Disk, SECTOR, Store};
 use virtio::{Kind, Transport, block::Block, gpu::Gpu, input::Input, net::Net, rng::Rng};
 
-/// SHA-256 of the system image this kernel was built to run, as hex.
-const IMAGE_SHA256: Option<&str> = option_env!("ROSP_IMAGE_SHA256");
+/// SHA-256 of the only system image this kernel will run, after a marker.
+/// `mkimage` fills it in, so a new image does not need a new kernel build.
+/// All zero means the kernel was never sealed.
+#[used]
+static IMAGE_SHA256: [u8; 48] = {
+    let (mut seal, marker) = ([0; 48], b"ROSP-SEAL-SHA256");
+    let mut i = 0;
+    while i < marker.len() {
+        seal[i] = marker[i];
+        i += 1;
+    }
+    seal
+};
 /// QEMU places the device tree at the start of RAM for ELF kernels.
 const DEVICE_TREE: u64 = 0x4000_0000;
 const HEAP_SIZE: u64 = 48 << 20;
@@ -152,18 +162,14 @@ fn load_image(disk: &mut Block) -> Zip<'static> {
     let mut image = alloc::vec![0; (size as usize).next_multiple_of(SECTOR)];
     assert!(disk.read(1, &mut image), "cannot read the system image");
     image.truncate(size as usize);
-    match IMAGE_SHA256 {
-        Some(expected) => {
-            let hash = rosp_apk_format::sign::sha256(&image);
-            let hex: Vec<u8> = hash
-                .iter()
-                .flat_map(|b| [b >> 4, b & 15])
-                .map(|n| b"0123456789abcdef"[n as usize])
-                .collect();
-            assert!(hex == expected.as_bytes(), "system image was modified");
-            log!("system image verified, {size} bytes");
-        }
-        None => log!("system image NOT verified: built without ROSP_IMAGE_SHA256"),
+    // SAFETY: a plain read; volatile because the linker's output was edited.
+    let seal = unsafe { (&raw const IMAGE_SHA256).read_volatile() };
+    if seal[16..] == [0; 32] {
+        log!("system image NOT verified: this kernel is not sealed");
+    } else {
+        let hash = rosp_apk_format::sign::sha256(&image);
+        assert!(hash == seal[16..], "system image was modified");
+        log!("system image verified, {size} bytes");
     }
     Zip::parse(image.leak()).expect("system image contents")
 }

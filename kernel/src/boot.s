@@ -52,6 +52,9 @@ _start:
     ldr     x3, =0x00000010b5103510 // 48-bit both halves, 4 KiB, 16-bit ASID
     mrs     x4, id_aa64mmfr0_el1
     and     x4, x4, #7
+    mov     x5, #5                  // at most 48-bit physical addresses
+    cmp     x4, x5
+    csel    x4, x4, x5, lo
     bfi     x3, x4, #32, #3
     msr     tcr_el1, x3
     msr     ttbr0_el1, x1

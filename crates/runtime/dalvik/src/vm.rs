@@ -74,8 +74,8 @@ pub struct VmConfig {
     pub heap_limit: usize,
     /// Nested calls allowed before `StackOverflowError`. Each uses native stack.
     pub max_depth: usize,
-    /// Stop with exit code 124 after this many bytecode instructions.
-    pub max_instructions: u64,
+    /// Stop with exit code 124 after this many steps; see [`Vm::steps`].
+    pub max_steps: u64,
 }
 
 impl Default for VmConfig {
@@ -83,7 +83,7 @@ impl Default for VmConfig {
         VmConfig {
             heap_limit: 16 << 20,
             max_depth: 1000,
-            max_instructions: u64::MAX,
+            max_steps: u64::MAX,
         }
     }
 }
@@ -177,7 +177,8 @@ pub struct Vm {
     pub globals: Vec<Ref>,
     pub(crate) frames: Vec<(ClassId, Selector)>,
     next_gc: usize,
-    pub instructions: u64,
+    /// Calls and backward branches so far, which bounds running time.
+    pub steps: u64,
     trace: String,
 }
 
@@ -229,7 +230,7 @@ impl Vm {
             globals: Vec::new(),
             frames: Vec::new(),
             next_gc: config.heap_limit / 4,
-            instructions: 0,
+            steps: 0,
             trace: String::new(),
         };
         vm.register(corelib::CLASSES);
@@ -742,9 +743,14 @@ impl Vm {
     /// Collect if enough was allocated since last time. Only the interpreter
     /// calls this, at points where every live reference is in a register.
     pub(crate) fn safepoint(&mut self) {
-        if self.heap.used() > self.next_gc.min(self.config.heap_limit) {
+        if self.gc_due() {
             self.gc();
         }
+    }
+
+    #[inline]
+    fn gc_due(&self) -> bool {
+        self.heap.used() > self.next_gc.min(self.config.heap_limit)
     }
 
     // ---- exceptions ----
@@ -907,7 +913,17 @@ impl Vm {
         Ok(at)
     }
 
+    #[inline(always)]
+    pub(crate) fn step(&mut self) -> VmResult<()> {
+        self.steps += 1;
+        if self.steps > self.config.max_steps {
+            return Err(Trap::Exit(124));
+        }
+        Ok(())
+    }
+
     pub fn invoke(&mut self, method: &Rc<Method>, args: &[u32]) -> VmResult<u64> {
+        self.step()?;
         if args.len() != method.args {
             return Err(self.throw("Ljava/lang/VerifyError;", "wrong number of arguments"));
         }
@@ -961,11 +977,14 @@ impl Vm {
     }
 
     /// Safepoint before a call, when the arguments are not on the stack yet.
+    #[inline]
     fn safepoint_with(&mut self, args: &[u32]) {
-        let pins = self.pins.len();
-        self.pins.extend(args.iter().filter(|a| **a != 0));
-        self.safepoint();
-        self.pins.truncate(pins);
+        if self.gc_due() {
+            let pins = self.pins.len();
+            self.pins.extend(args.iter().filter(|a| **a != 0));
+            self.gc();
+            self.pins.truncate(pins);
+        }
     }
 
     // ---- DEX pool resolution, cached per index ----

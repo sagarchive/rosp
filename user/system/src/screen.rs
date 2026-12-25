@@ -84,26 +84,26 @@ impl Screen {
         }
     }
 
+    /// Draw everything except the contents of an app's window, which the caller
+    /// has already put in place if `has_window`.
     pub fn draw(
         &self,
         canvas: &mut Canvas,
         text: &mut Text,
         packages: &[Package],
-        window: Option<&Canvas>,
+        has_window: bool,
     ) {
-        canvas.fill(Rect::new(0, 0, canvas.width, canvas.height), BASE);
+        if !has_window {
+            canvas.fill(Rect::new(0, 0, canvas.width, canvas.height), BASE);
+        }
         match self {
             Screen::Home => home(canvas, text, packages),
             Screen::Network => network(canvas, text, packages),
-            Screen::App(p) => match window {
-                Some(window) => canvas.draw(window, 0, STATUS),
-                None => centered(
-                    canvas,
-                    text,
-                    &format!("Starting {}", packages[*p].manifest.label),
-                    DIM,
-                ),
-            },
+            Screen::App(_) if has_window => {}
+            Screen::App(p) => {
+                let label = format!("Starting {}", packages[*p].manifest.label);
+                centered(canvas, text, &label, DIM);
+            }
             Screen::Crashed(p) => {
                 let label = &packages[*p].manifest.label;
                 centered(

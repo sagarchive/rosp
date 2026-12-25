@@ -33,7 +33,7 @@ const CONFIG: VmConfig = VmConfig {
     heap_limit: 64 << 20,
     // Each nested call uses native stack; see `layout::STACK_SIZE`.
     max_depth: 1000,
-    max_instructions: u64::MAX,
+    max_steps: u64::MAX,
 };
 
 fn main(args: &'static str) -> i32 {
@@ -73,8 +73,8 @@ fn run_main(path: &str, class: &str) -> Result<(), Failure> {
         return Err(vm.describe(&trap));
     }
     println!(
-        "{path}: {} instructions, {} collections, {} ms",
-        vm.instructions,
+        "{path}: {} steps, {} collections, {} ms",
+        vm.steps,
         vm.heap.collections,
         millis() - started
     );

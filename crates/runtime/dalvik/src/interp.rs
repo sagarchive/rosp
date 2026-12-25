@@ -27,10 +27,21 @@ impl Frame<'_> {
     fn long(&self, i: usize) -> u32 {
         self.unit(i) as u32 | (self.unit(i + 1) as u32) << 16
     }
+}
 
-    fn jump(&mut self, offset: i32) {
-        // The verifier proved every target valid; the fallback cannot be reached.
-        self.pc = target(self.pc, offset, self.insns.len()).unwrap_or(self.pc);
+fn long(insns: &[u16], at: usize) -> u32 {
+    insns[at] as u32 | (insns[at + 1] as u32) << 16
+}
+
+/// Integer operations that cannot fail, numbered as in `Vm::int_op`.
+#[inline(always)]
+fn simple(op: u8, a: u32, b: u32) -> u32 {
+    match op {
+        0 => a.wrapping_add(b),
+        1 => a.wrapping_sub(b),
+        2 => a.wrapping_mul(b),
+        5 => a & b,
+        _ => a ^ b,
     }
 }
 
@@ -51,6 +62,7 @@ fn compare<T: PartialOrd>(a: T, b: T, unordered: i32) -> u32 {
 }
 
 impl Vm {
+    #[inline(always)]
     fn r(&self, f: &Frame, reg: usize) -> u32 {
         self.stack[f.base + reg]
     }
@@ -59,6 +71,7 @@ impl Vm {
         wide(self.r(f, reg), self.r(f, reg + 1))
     }
 
+    #[inline(always)]
     fn set(&mut self, f: &Frame, reg: usize, v: u32) {
         self.stack[f.base + reg] = v;
     }
@@ -371,7 +384,18 @@ impl Vm {
         Ok(())
     }
 
-    fn switch(&self, f: &mut Frame, op: u8, key: i32) {
+    /// Take a branch. Loops only turn on backward branches, so those are where
+    /// the step limit is checked.
+    #[inline(always)]
+    fn jump(&mut self, f: &Frame, offset: i32) -> VmResult<usize> {
+        if offset <= 0 {
+            self.step()?;
+        }
+        // The verifier proved every target valid; the fallback is unreachable.
+        Ok(target(f.pc, offset, f.insns.len()).unwrap_or(f.pc))
+    }
+
+    fn switch(&mut self, f: &Frame, op: u8, key: i32) -> VmResult<usize> {
         let data = target(f.pc, f.long(1) as i32, f.insns.len()).unwrap_or(0);
         let count = f.insns[data + 1] as usize;
         let word = |at: usize| (f.insns[at] as u32 | (f.insns[at + 1] as u32) << 16) as i32;
@@ -384,18 +408,19 @@ impl Vm {
                 .map(|i| word(data + 2 + (count + i) * 2))
         };
         match hit {
-            Some(offset) => f.jump(offset),
-            None => f.pc += 3,
+            Some(offset) => self.jump(f, offset),
+            None => Ok(f.pc + 3),
         }
     }
 
     fn run(&mut self, f: &mut Frame) -> VmResult<u64> {
+        let insns = f.insns;
+        // The program counter lives in a local; `f.pc` is the copy that helpers
+        // and exception handling see.
+        let mut pc = f.pc;
         loop {
-            self.instructions += 1;
-            if self.instructions > self.config.max_instructions {
-                return Err(Trap::Exit(124));
-            }
-            let unit = f.insns[f.pc];
+            f.pc = pc;
+            let unit = insns[pc];
             let op = unit as u8;
             let aa = (unit >> 8) as usize;
             let (a, b) = (aa & 0xF, aa >> 4);
@@ -407,11 +432,11 @@ impl Vm {
                     1
                 }
                 0x02 | 0x08 => {
-                    self.set(f, aa, self.r(f, f.unit(1) as usize));
+                    self.set(f, aa, self.r(f, insns[pc + 1] as usize));
                     2
                 }
                 0x03 | 0x09 => {
-                    self.set(f, f.unit(1) as usize, self.r(f, f.unit(2) as usize));
+                    self.set(f, insns[pc + 1] as usize, self.r(f, insns[pc + 2] as usize));
                     3
                 }
                 0x04 => {
@@ -419,11 +444,15 @@ impl Vm {
                     1
                 }
                 0x05 => {
-                    self.set_wide(f, aa, self.rw(f, f.unit(1) as usize));
+                    self.set_wide(f, aa, self.rw(f, insns[pc + 1] as usize));
                     2
                 }
                 0x06 => {
-                    self.set_wide(f, f.unit(1) as usize, self.rw(f, f.unit(2) as usize));
+                    self.set_wide(
+                        f,
+                        insns[pc + 1] as usize,
+                        self.rw(f, insns[pc + 2] as usize),
+                    );
                     3
                 }
                 0x0a | 0x0c => {
@@ -446,45 +475,45 @@ impl Vm {
                     1
                 }
                 0x13 => {
-                    self.set(f, aa, f.unit(1) as i16 as i32 as u32);
+                    self.set(f, aa, insns[pc + 1] as i16 as i32 as u32);
                     2
                 }
                 0x14 => {
-                    self.set(f, aa, f.long(1));
+                    self.set(f, aa, long(insns, pc + 1));
                     3
                 }
                 0x15 => {
-                    self.set(f, aa, (f.unit(1) as u32) << 16);
+                    self.set(f, aa, (insns[pc + 1] as u32) << 16);
                     2
                 }
                 0x16 => {
-                    self.set_wide(f, aa, f.unit(1) as i16 as i64 as u64);
+                    self.set_wide(f, aa, insns[pc + 1] as i16 as i64 as u64);
                     2
                 }
                 0x17 => {
-                    self.set_wide(f, aa, f.long(1) as i32 as i64 as u64);
+                    self.set_wide(f, aa, long(insns, pc + 1) as i32 as i64 as u64);
                     3
                 }
                 0x18 => {
-                    self.set_wide(f, aa, wide(f.long(1), f.long(3)));
+                    self.set_wide(f, aa, wide(long(insns, pc + 1), long(insns, pc + 3)));
                     5
                 }
                 0x19 => {
-                    self.set_wide(f, aa, (f.unit(1) as u64) << 48);
+                    self.set_wide(f, aa, (insns[pc + 1] as u64) << 48);
                     2
                 }
                 0x1a | 0x1b => {
                     let idx = if op == 0x1a {
-                        f.unit(1) as u32
+                        insns[pc + 1] as u32
                     } else {
-                        f.long(1)
+                        long(insns, pc + 1)
                     };
                     let s = self.dex_string(f.dex, idx as usize)?;
                     self.set(f, aa, s);
                     if op == 0x1a { 2 } else { 3 }
                 }
                 0x1c => {
-                    let class = self.dex_type(f.dex, f.unit(1) as usize)?;
+                    let class = self.dex_type(f.dex, insns[pc + 1] as usize)?;
                     let object = self.class_object(class)?;
                     self.set(f, aa, object);
                     2
@@ -497,7 +526,7 @@ impl Vm {
                     1
                 }
                 0x1f => {
-                    let target = self.dex_type(f.dex, f.unit(1) as usize)?;
+                    let target = self.dex_type(f.dex, insns[pc + 1] as usize)?;
                     if let Some(class) = self.heap.get(self.r(f, aa)).map(|o| o.class)
                         && !self.is_subclass(class, target)
                     {
@@ -511,7 +540,7 @@ impl Vm {
                     2
                 }
                 0x20 => {
-                    let target = self.dex_type(f.dex, f.unit(1) as usize)?;
+                    let target = self.dex_type(f.dex, insns[pc + 1] as usize)?;
                     let object = self.heap.get(self.r(f, b));
                     let is = object.is_some_and(|o| self.is_subclass(o.class, target));
                     self.set(f, a, is as u32);
@@ -523,7 +552,7 @@ impl Vm {
                     1
                 }
                 0x22 => {
-                    let class = self.dex_type(f.dex, f.unit(1) as usize)?;
+                    let class = self.dex_type(f.dex, insns[pc + 1] as usize)?;
                     self.ensure_init(class)?;
                     self.safepoint();
                     let at = self.instance(class)?;
@@ -531,7 +560,7 @@ impl Vm {
                     2
                 }
                 0x23 => {
-                    let class = self.dex_type(f.dex, f.unit(1) as usize)?;
+                    let class = self.dex_type(f.dex, insns[pc + 1] as usize)?;
                     self.safepoint();
                     let at = self.new_array(class, self.r(f, b) as i32)?;
                     self.set(f, a, at);
@@ -554,24 +583,27 @@ impl Vm {
                     return Err(Trap::Throw(at));
                 }
                 0x28 => {
-                    f.jump(aa as i8 as i32);
+                    pc = self.jump(f, aa as i8 as i32)?;
                     continue;
                 }
                 0x29 => {
-                    f.jump(f.unit(1) as i16 as i32);
+                    pc = self.jump(f, insns[pc + 1] as i16 as i32)?;
                     continue;
                 }
                 0x2a => {
-                    f.jump(f.long(1) as i32);
+                    pc = self.jump(f, long(insns, pc + 1) as i32)?;
                     continue;
                 }
                 0x2b | 0x2c => {
                     let key = self.r(f, aa) as i32;
-                    self.switch(f, op, key);
+                    pc = self.switch(f, op, key)?;
                     continue;
                 }
                 0x2d..=0x31 => {
-                    let (b, c) = ((f.unit(1) & 0xFF) as usize, (f.unit(1) >> 8) as usize);
+                    let (b, c) = (
+                        (insns[pc + 1] & 0xFF) as usize,
+                        (insns[pc + 1] >> 8) as usize,
+                    );
                     let nan = if op & 1 == 1 { -1 } else { 1 };
                     let v = match op {
                         0x2d | 0x2e => compare(f32_of(self.r(f, b)), f32_of(self.r(f, c)), nan),
@@ -596,13 +628,16 @@ impl Vm {
                         _ => x <= y,
                     };
                     if taken {
-                        f.jump(f.unit(1) as i16 as i32);
+                        pc = self.jump(f, insns[pc + 1] as i16 as i32)?;
                         continue;
                     }
                     2
                 }
                 0x44..=0x4a => {
-                    let (b, c) = ((f.unit(1) & 0xFF) as usize, (f.unit(1) >> 8) as usize);
+                    let (b, c) = (
+                        (insns[pc + 1] & 0xFF) as usize,
+                        (insns[pc + 1] >> 8) as usize,
+                    );
                     let v = self.array_get(self.r(f, b), self.r(f, c))?;
                     match op {
                         0x45 => self.set_wide(f, aa, v),
@@ -611,7 +646,10 @@ impl Vm {
                     2
                 }
                 0x4b..=0x51 => {
-                    let (b, c) = ((f.unit(1) & 0xFF) as usize, (f.unit(1) >> 8) as usize);
+                    let (b, c) = (
+                        (insns[pc + 1] & 0xFF) as usize,
+                        (insns[pc + 1] >> 8) as usize,
+                    );
                     let array = self.r(f, b);
                     let v = match op {
                         0x4c => self.rw(f, aa),
@@ -624,7 +662,7 @@ impl Vm {
                     2
                 }
                 0x52..=0x5f => {
-                    let at = self.dex_field(f.dex, f.unit(1) as usize, false)?;
+                    let at = self.dex_field(f.dex, insns[pc + 1] as usize, false)?;
                     let this = self.r(f, b);
                     let store = op >= 0x59;
                     let v = match op {
@@ -647,7 +685,7 @@ impl Vm {
                     2
                 }
                 0x60..=0x6d => {
-                    let at = self.dex_field(f.dex, f.unit(1) as usize, true)?;
+                    let at = self.dex_field(f.dex, insns[pc + 1] as usize, true)?;
                     let v = match op {
                         0x68 => self.rw(f, aa),
                         _ => self.r(f, aa) as u64,
@@ -674,8 +712,29 @@ impl Vm {
                     self.unary(f, op, a, b);
                     1
                 }
+                // The commonest arithmetic, without the generic dispatch.
+                0x90 | 0x91 | 0x92 | 0x95 | 0x97 => {
+                    let operands = insns[pc + 1] as usize;
+                    let (x, y) = (self.r(f, operands & 0xFF), self.r(f, operands >> 8));
+                    self.set(f, aa, simple(op - 0x90, x, y));
+                    2
+                }
+                0xb0 | 0xb1 | 0xb2 | 0xb5 | 0xb7 => {
+                    let (x, y) = (self.r(f, a), self.r(f, b));
+                    self.set(f, a, simple(op - 0xb0, x, y));
+                    1
+                }
+                0xd8 => {
+                    let operands = insns[pc + 1];
+                    let x = self.r(f, (operands & 0xFF) as usize);
+                    self.set(f, aa, x.wrapping_add((operands >> 8) as i8 as i32 as u32));
+                    2
+                }
                 0x90..=0xaf => {
-                    let (b, c) = ((f.unit(1) & 0xFF) as usize, (f.unit(1) >> 8) as usize);
+                    let (b, c) = (
+                        (insns[pc + 1] & 0xFF) as usize,
+                        (insns[pc + 1] >> 8) as usize,
+                    );
                     self.binary(f, op, aa, b, c)?;
                     2
                 }
@@ -685,10 +744,10 @@ impl Vm {
                 }
                 0xd0..=0xe2 => {
                     let (dst, src, lit, op) = if op < 0xd8 {
-                        (a, b, f.unit(1) as i16 as i32 as u32, op - 0xd0)
+                        (a, b, insns[pc + 1] as i16 as i32 as u32, op - 0xd0)
                     } else {
-                        let src = (f.unit(1) & 0xFF) as usize;
-                        (aa, src, (f.unit(1) >> 8) as i8 as i32 as u32, op - 0xd8)
+                        let src = (insns[pc + 1] & 0xFF) as usize;
+                        (aa, src, (insns[pc + 1] >> 8) as i8 as i32 as u32, op - 0xd8)
                     };
                     let x = self.r(f, src);
                     // Operation 1 is reverse subtraction.
@@ -705,7 +764,7 @@ impl Vm {
                     return Err(self.throw("Ljava/lang/VerifyError;", &message));
                 }
             };
-            f.pc += width;
+            pc += width;
         }
     }
 }

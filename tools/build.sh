@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Build the kernel and a system disk into build/.
 #
-#   tools/build.sh          the bundled apps
-#   tools/build.sh test     also the boot tests, which then run instead
+#   tools/build.sh          build/release: the bundled apps
+#   tools/build.sh test     build/test: also the boot tests, which run instead
+#   tools/build.sh all      both
 #
-# Without rustup's AArch64 target, build the core library from source:
-#   BARE_CARGO="cargo -Z build-std=core,alloc,compiler_builtins -Z ..."
+# Without rustup's AArch64 target, build the core library from source; see
+# docs/architecture.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 target=aarch64-unknown-none-softfloat
@@ -13,22 +14,34 @@ bare() { # directory
     # shellcheck disable=SC2086 # BARE_CARGO is a command with arguments
     (cd "$1" && ${BARE_CARGO:-cargo} build --release --locked ${BARE_FLAGS:-})
 }
-mode=${1:-release}
-out=build/$mode
-mkdir -p "$out"
+case ${1:-release} in
+release | test) modes=("${1:-release}") ;;
+all) modes=(release test) ;;
+*) sed -n '2,7s/^# \?//p' "$0" >&2; exit 2 ;;
+esac
 
-bare user
+# Independent of each other, so build them side by side.
+bare user & user=$!
+bare kernel & kernel=$!
+cargo build -q --release --locked -p mkimage & mkimage=$!
+wait $user; wait $kernel; wait $mkimage
+
 bin=user/target/$target/release
-files=("bin/system=$bin/system" "bin/apphost=$bin/apphost")
-for apk in tests/fixtures/apps/*.apk; do
-    files+=("apps/$(basename "$apk")=$apk")
+fixtures=tests/fixtures/apps
+for mode in "${modes[@]}"; do
+    out=build/$mode
+    mkdir -p "$out"
+    files=("bin/system=$bin/system" "bin/apphost=$bin/apphost")
+    for apk in "$fixtures"/*.apk; do
+        files+=("apps/$(basename "$apk")=$apk")
+    done
+    if [ "$mode" = test ]; then
+        files+=("bin/selftest=$bin/selftest" "bin/btprobe=$bin/btprobe"
+            "coretest.dex=$fixtures/coretest.dex" "bench.dex=$fixtures/bench.dex"
+            "etc/tests=tests/boot/plan")
+    fi
+    hash=$(target/release/mkimage "kernel/target/$target/release/rosp-kernel" \
+        "$out/kernel.elf" "$out/system.img" "${files[@]}")
+    [ -e "$out/data.img" ] || truncate -s 4M "$out/data.img"
+    echo "built $out: system image $hash"
 done
-if [ "$mode" = test ]; then
-    files+=("bin/selftest=$bin/selftest" "etc/tests=tests/boot/plan"
-        "bin/btprobe=$bin/btprobe" "coretest.dex=tests/fixtures/apps/coretest.dex")
-fi
-hash=$(cargo run -q --release --locked -p mkimage -- "$out/system.img" "${files[@]}")
-ROSP_IMAGE_SHA256=$hash bare kernel
-cp "kernel/target/$target/release/rosp-kernel" "$out/kernel.elf"
-[ -e "$out/data.img" ] || truncate -s 4M "$out/data.img"
-echo "built $out: system image $hash"

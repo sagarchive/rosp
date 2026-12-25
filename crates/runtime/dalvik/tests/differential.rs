@@ -65,6 +65,15 @@ fn matches_the_jvm() {
     assert!(collections > 5, "the garbage test should force collections");
 }
 
+#[test]
+fn benchmark_answers_match_the_jvm() {
+    let dex = include_bytes!("../../../../tests/fixtures/apps/bench.dex");
+    let (out, result, _) = run(dex, "Lorg/rosp/bench/Main;");
+    let answers: Vec<_> = out.lines().filter(|l| l.starts_with("bench")).collect();
+    let expected = include_str!("../../../../tests/fixtures/apps/bench.expected");
+    assert_eq!((answers, result), (expected.lines().collect(), Ok(())));
+}
+
 /// Corrupt bytecode must raise a Java error or finish, never panic the host.
 #[test]
 fn corrupted_bytecode_never_panics() {
@@ -93,7 +102,7 @@ fn corrupted_bytecode_never_panics() {
         }
         let run = move || {
             let config = VmConfig {
-                max_instructions: 3_000_000,
+                max_steps: 300_000,
                 ..VmConfig::default()
             };
             let mut vm = Vm::new(Box::new(Capture(Rc::default())), config);

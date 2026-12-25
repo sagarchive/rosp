@@ -21,17 +21,12 @@ use screen::{Hit, NAV, STATUS, Screen};
 
 rosp_rt::main!(main);
 
-/// An app's window contents, copied from its shared surface.
-struct Window {
-    view: View,
-    canvas: Canvas,
-}
-
 struct Running {
     pid: u32,
     /// Index into `packages`.
     package: usize,
-    window: Option<Window>,
+    /// Its surface, once it has drawn a frame.
+    window: Option<View>,
     /// When to stop waiting for a clean exit.
     deadline: Option<u64>,
 }
@@ -46,6 +41,8 @@ struct System {
     /// Whether the pointer was down in the last report.
     down: bool,
     dirty: bool,
+    /// Only the app's window changed.
+    window_dirty: bool,
     minute: u64,
 }
 
@@ -74,6 +71,7 @@ fn main(_: &'static str) -> i32 {
         screen: Screen::Home,
         down: false,
         dirty: true,
+        window_dirty: false,
         minute: 0,
     };
     for p in &system.packages {
@@ -93,6 +91,8 @@ impl System {
     fn step(&mut self, timeout: u64) -> Option<(MessageInfo, Vec<u8>)> {
         if self.dirty {
             self.draw();
+        } else if self.window_dirty {
+            self.draw_window();
         }
         let message = receive(timeout).ok();
         if let Some((info, body)) = &message {
@@ -154,23 +154,23 @@ impl System {
         let Ok(view) = View::open(handle) else {
             return false;
         };
-        let canvas = Canvas::new(width, height);
-        running.window = Some(Window { view, canvas });
+        // The kernel knows the real size, whatever the app claims.
+        if view.words() < (width * height) as usize {
+            return false;
+        }
+        running.window = Some(view);
+        self.dirty = true;
         self.refresh(pid)
     }
 
     fn refresh(&mut self, pid: u32) -> bool {
-        let Some(running) = self.running.iter_mut().find(|r| r.pid == pid) else {
+        let Some(running) = self.running.iter().find(|r| r.pid == pid) else {
             return false;
         };
-        let Some(window) = &mut running.window else {
-            return false;
-        };
-        let ok = window.view.read(0, &mut window.canvas.pixels);
         if matches!(self.screen, Screen::App(p) if p == running.package) {
-            self.dirty = true;
+            self.window_dirty = true;
         }
-        ok
+        running.window.is_some()
     }
 
     fn exited(&mut self, pid: u32, code: i32) {
@@ -247,17 +247,39 @@ impl System {
         self.dirty = true;
     }
 
-    fn draw(&mut self) {
-        self.dirty = false;
-        let window = match self.screen {
-            Screen::App(p) => self.running.iter().find(|r| r.package == p),
-            _ => None,
+    /// Copy the visible app's surface into place. False if there is none.
+    fn copy_window(&mut self) -> bool {
+        let Screen::App(package) = self.screen else {
+            return false;
         };
-        let window = window.and_then(|r| r.window.as_ref()).map(|w| &w.canvas);
+        let (width, height) = self.app_size();
+        let running = self.running.iter().find(|r| r.package == package);
+        let Some(view) = running.and_then(|r| r.window.as_ref()) else {
+            return false;
+        };
+        let from = (STATUS * width) as usize;
+        let area = &mut self.canvas.pixels[from..from + (width * height) as usize];
+        view.read(0, area)
+    }
+
+    fn draw(&mut self) {
+        (self.dirty, self.window_dirty) = (false, false);
+        let has_window = self.copy_window();
         self.screen
-            .draw(&mut self.canvas, &mut self.text, &self.packages, window);
+            .draw(&mut self.canvas, &mut self.text, &self.packages, has_window);
         if let Some(display) = &mut self.display {
-            display.show(&self.canvas.pixels);
+            display.show(&self.canvas.pixels, 0, self.canvas.height as usize);
+        }
+    }
+
+    /// Update only the app's part of the screen.
+    fn draw_window(&mut self) {
+        self.window_dirty = false;
+        if self.copy_window()
+            && let Some(display) = &mut self.display
+        {
+            let height = self.canvas.height - STATUS - NAV;
+            display.show(&self.canvas.pixels, STATUS as usize, height as usize);
         }
     }
 }

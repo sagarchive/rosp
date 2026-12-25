@@ -341,9 +341,19 @@ impl Space {
     }
 }
 
-/// Make freshly written code visible to instruction fetch.
+/// Push a freshly written code page out of the data cache, so that instruction
+/// fetch can see it. Finish with [`sync_code`].
+pub fn clean_page(page: u64) {
+    // CTR_EL0.DminLine: log2 of the line size in words.
+    let line = 4usize << (sysreg!("ctr_el0") >> 16 & 15);
+    for offset in (0..PAGE as usize).step_by(line) {
+        // SAFETY: cleaning a line of mapped memory does not change its contents.
+        unsafe { asm!("dc cvau, {}", in(reg) virt(page).add(offset), options(nostack)) };
+    }
+}
+
+/// Drop stale instructions after [`clean_page`].
 pub fn sync_code() {
-    // SAFETY: cache maintenance has no other effect. Data caches are coherent
-    // to the point of unification on the cores this targets.
-    unsafe { asm!("dsb sy", "ic iallu", "dsb sy", "isb", options(nostack)) };
+    // SAFETY: instruction cache maintenance has no other effect.
+    unsafe { asm!("dsb ish", "ic iallu", "dsb ish", "isb", options(nostack)) };
 }

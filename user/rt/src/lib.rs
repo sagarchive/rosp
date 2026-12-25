@@ -73,19 +73,34 @@ fn ptr_mut<T: ?Sized>(at: *mut T) -> u64 {
 
 // ---- heap ----
 
-struct Allocator(UnsafeCell<Heap>);
+/// Small blocks come from per-size free lists in constant time. Large ones, and
+/// the chunks that small ones are cut from, come from a first-fit heap.
+struct State {
+    large: Heap,
+    /// Heads of the free lists; each free block holds the next one's address.
+    free: [*mut u8; CLASSES.len()],
+}
+
+struct Allocator(UnsafeCell<State>);
 
 // SAFETY: processes are single-threaded.
 unsafe impl Sync for Allocator {}
 
 const GROW: usize = 1 << 20;
+const CHUNK: usize = 32 << 10;
+const CLASSES: [usize; 12] = [16, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024];
 
-// SAFETY: forwards to `linked_list_allocator`, growing it with fresh pages.
-unsafe impl core::alloc::GlobalAlloc for Allocator {
-    unsafe fn alloc(&self, layout: core::alloc::Layout) -> *mut u8 {
-        // SAFETY: single-threaded and not reentrant.
-        let heap = unsafe { &mut *self.0.get() };
-        if let Ok(p) = heap.allocate_first_fit(layout) {
+/// Free list for a layout, if it is small and needs no unusual alignment.
+fn class(layout: &core::alloc::Layout) -> Option<usize> {
+    if layout.align() > 16 || layout.size() > 1024 {
+        return None;
+    }
+    CLASSES.iter().position(|size| layout.size() <= *size)
+}
+
+impl State {
+    fn allocate_large(&mut self, layout: core::alloc::Layout) -> *mut u8 {
+        if let Ok(p) = self.large.allocate_first_fit(layout) {
             return p.as_ptr();
         }
         let bytes = (layout.size() + layout.align() + 64).next_multiple_of(GROW);
@@ -94,26 +109,80 @@ unsafe impl core::alloc::GlobalAlloc for Allocator {
         };
         // SAFETY: the kernel returned zeroed pages right after the last ones.
         unsafe {
-            if heap.size() == 0 {
-                heap.init(start as *mut u8, bytes);
+            if self.large.size() == 0 {
+                self.large.init(start as *mut u8, bytes);
             } else {
-                heap.extend(bytes);
+                self.large.extend(bytes);
             }
         }
-        heap.allocate_first_fit(layout)
+        self.large
+            .allocate_first_fit(layout)
             .map_or(core::ptr::null_mut(), |p| p.as_ptr())
     }
 
+    /// Cut a new chunk into blocks of one class.
+    fn refill(&mut self, class: usize) -> bool {
+        let Ok(layout) = core::alloc::Layout::from_size_align(CHUNK, 16) else {
+            return false;
+        };
+        let chunk = self.allocate_large(layout);
+        if chunk.is_null() {
+            return false;
+        }
+        let size = CLASSES[class];
+        for i in (0..CHUNK / size).rev() {
+            // SAFETY: block `i` lies inside the chunk, is 16-byte aligned and
+            // at least 16 bytes, and nothing else uses it.
+            unsafe {
+                let block = chunk.add(i * size);
+                block.cast::<*mut u8>().write(self.free[class]);
+                self.free[class] = block;
+            }
+        }
+        true
+    }
+}
+
+// SAFETY: blocks are disjoint and at least as large and aligned as asked. A
+// layout always maps to the same class, so `dealloc` returns a block to the
+// list it came from.
+unsafe impl core::alloc::GlobalAlloc for Allocator {
+    unsafe fn alloc(&self, layout: core::alloc::Layout) -> *mut u8 {
+        // SAFETY: single-threaded and not reentrant.
+        let state = unsafe { &mut *self.0.get() };
+        let Some(class) = class(&layout) else {
+            return state.allocate_large(layout);
+        };
+        if state.free[class].is_null() && !state.refill(class) {
+            return core::ptr::null_mut();
+        }
+        let block = state.free[class];
+        // SAFETY: a block on the list holds the address of the next.
+        state.free[class] = unsafe { block.cast::<*mut u8>().read() };
+        block
+    }
+
     unsafe fn dealloc(&self, at: *mut u8, layout: core::alloc::Layout) {
-        if let Some(at) = core::ptr::NonNull::new(at) {
-            // SAFETY: the caller passes what `alloc` returned.
-            unsafe { (*self.0.get()).deallocate(at, layout) }
+        // SAFETY: as for `alloc`.
+        let state = unsafe { &mut *self.0.get() };
+        match (class(&layout), core::ptr::NonNull::new(at)) {
+            (Some(class), Some(_)) => {
+                // SAFETY: the caller gives the block back, so it is ours.
+                unsafe { at.cast::<*mut u8>().write(state.free[class]) };
+                state.free[class] = at;
+            }
+            // SAFETY: the caller passes what `allocate_large` returned.
+            (None, Some(p)) => unsafe { state.large.deallocate(p, layout) },
+            (_, None) => {}
         }
     }
 }
 
 #[global_allocator]
-static HEAP: Allocator = Allocator(UnsafeCell::new(Heap::empty()));
+static HEAP: Allocator = Allocator(UnsafeCell::new(State {
+    large: Heap::empty(),
+    free: [core::ptr::null_mut(); CLASSES.len()],
+}));
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
@@ -328,6 +397,10 @@ impl View {
         })
     }
 
+    pub fn words(&self) -> usize {
+        self.words
+    }
+
     /// Copy words from `offset`. False if the range is not all shared.
     pub fn read(&self, offset: usize, out: &mut [u32]) -> bool {
         if offset
@@ -368,12 +441,20 @@ impl Display {
         })
     }
 
-    /// Show a full frame.
-    pub fn show(&mut self, pixels: &[u32]) {
-        let n = pixels.len().min(self.width * self.height);
-        // SAFETY: the framebuffer is mapped writable with this many words.
-        unsafe { (layout::DISPLAY as *mut u32).copy_from_nonoverlapping(pixels.as_ptr(), n) };
-        let _ = call(Call::DisplayFlush, &[0, self.height as u64]);
+    /// Show rows `y..y + height` of a full-size frame.
+    pub fn show(&mut self, frame: &[u32], y: usize, height: usize) {
+        let from = y.min(self.height) * self.width;
+        let to = (y + height).min(self.height) * self.width;
+        let Some(rows) = frame.get(from..to) else {
+            return;
+        };
+        // SAFETY: the framebuffer is mapped writable with `width * height`
+        // words, and `to` is within that.
+        unsafe {
+            let at = (layout::DISPLAY as *mut u32).add(from);
+            at.copy_from_nonoverlapping(rows.as_ptr(), rows.len());
+        }
+        let _ = call(Call::DisplayFlush, &[y as u64, height as u64]);
     }
 }
 

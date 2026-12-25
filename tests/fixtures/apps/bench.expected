@@ -1,0 +1,7 @@
+bench calls 46368
+bench loops 1070698815
+bench arrays 17984
+bench virtual -1939662650
+bench strings -589628906
+bench collections 997021
+bench objects 624987500

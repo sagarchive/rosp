@@ -15,7 +15,7 @@
 
 1. QEMU loads the kernel, which enables the MMU and remaps itself: code is read-only, data is never executable, and the page below the kernel stack is unmapped.
 2. The kernel reads the device tree and starts the virtio devices it finds.
-3. It loads the system image from disk and compares its SHA-256 with the hash built into the kernel. Any difference stops the boot.
+3. It loads the system image from disk and compares its SHA-256 with the hash sealed into the kernel file by `tools/mkimage`. Any difference stops the boot.
 4. It starts `bin/system`, which verifies the bundled APKs, gives each a UID, and draws the launcher.
 
 Nothing verifies the kernel itself; that needs firmware support.

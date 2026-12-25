@@ -20,6 +20,11 @@ pub fn run(system: &mut System, plan: &str) -> i32 {
         if ok { passed += 1 } else { failed += 1 }
     };
     system.step(0); // draw once, so every allocation that stays is made
+    let started = millis();
+    for _ in 0..20 {
+        system.draw();
+    }
+    println!("time screen {}", (millis() - started) / 20);
     let before = stats();
     for line in plan.lines().filter(|l| !l.is_empty()) {
         let mut parts = line.splitn(4, ' ');

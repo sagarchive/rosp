@@ -26,7 +26,8 @@ SLOW = 20  # generous factor for loaded CI machines
 
 
 class Machine:
-    def __init__(self, build):
+    def __init__(self, build, cpu):
+        self.cpu = cpu
         self.build = os.path.join(ROOT, "build", build)
         self.tmp = tempfile.mkdtemp(prefix="rosp-boot-")
         self.data = os.path.join(self.tmp, "data.img")
@@ -40,7 +41,7 @@ class Machine:
         disk = "if=none,format=raw,id={},file={}{}"
         system = system or os.path.join(self.build, "system.img")
         self.qemu = subprocess.Popen(
-            ["qemu-system-aarch64", "-M", "virt", "-cpu", "cortex-a72", "-m", "1G",
+            ["qemu-system-aarch64", "-M", "virt", "-cpu", self.cpu, "-m", "1G",
              "-kernel", os.path.join(self.build, "kernel.elf"),
              "-global", "virtio-mmio.force-legacy=false",
              "-display", "none", "-monitor", "none", "-serial", "file:" + self.log,
@@ -150,7 +151,7 @@ def test():
     sensor = subprocess.Popen([sys.executable, os.path.join(ROOT, "tests/radio/bluetooth.py")],
                               stdout=subprocess.PIPE, text=True)
     assert sensor.stdout.readline() == "sensor ready\n", "needs: pip install bumble"
-    machine = Machine("test")
+    machine = Machine("test", "cortex-a72")
     machine.start()
     try:
         machine.wait_for(r"^\[test\] \d+ passed, \d+ failed", 600)
@@ -169,6 +170,10 @@ def test():
     assert log[start:].startswith(expected), "coretest output differs from the JVM"
     print("coretest matches the JVM, line for line")
 
+    with open(os.path.join(ROOT, "tests/fixtures/apps/bench.expected")) as f:
+        answers = re.findall(r"^bench .*\n", log, re.M)
+        assert "".join(answers) == f.read(), "benchmark answers differ from the JVM"
+
     # What an independent Bluetooth stack saw and what ROSP read from it.
     assert "peer wrote b'hello from ROSP'" in sensor.stdout.read()
     for line in ("battery [87]%", "long value 400 bytes, intact: true", "disconnected"):
@@ -179,7 +184,7 @@ def test():
 def ui(out):
     os.makedirs(out, exist_ok=True)
     shot = lambda name, rgb: save_png(os.path.join(out, name + ".png"), rgb)
-    machine = Machine("release")
+    machine = Machine("release", "max")
     machine.start()
     try:
         machine.wait_for(r"ready after (\d+) ms")

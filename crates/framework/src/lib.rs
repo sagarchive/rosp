@@ -185,9 +185,9 @@ impl App {
         }
     }
 
-    /// Bytecode instructions executed so far.
-    pub fn instructions(&self) -> u64 {
-        self.vm.instructions
+    /// Calls and backward branches executed so far.
+    pub fn steps(&self) -> u64 {
+        self.vm.steps
     }
 
     /// Text shown by every visible text view, in tree order.

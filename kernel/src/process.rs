@@ -917,6 +917,9 @@ fn load(space: &mut Space, frames: &mut Frames, elf: &Elf, arg: &[u8]) -> Result
                         .copy_from_nonoverlapping(part.as_ptr(), part.len());
                 }
             }
+            if access == Access::Execute {
+                mm::clean_page(page);
+            }
             if let Err(e) = space.map(frames, page_at, page, access, false) {
                 mm::free(frames, page);
                 return Err(e);
