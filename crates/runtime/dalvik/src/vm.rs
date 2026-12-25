@@ -795,7 +795,10 @@ impl Vm {
             Trap::Throw(at) => {
                 self.globals.push(*at);
                 let trace = core::mem::take(&mut self.trace);
+                // Describing an OutOfMemoryError allocates too.
+                let limit = core::mem::replace(&mut self.config.heap_limit, usize::MAX);
                 let shown = self.to_java_string(*at);
+                self.config.heap_limit = limit;
                 self.globals.pop();
                 let shown = match shown {
                     Ok(s) => text::utf8(&s),
