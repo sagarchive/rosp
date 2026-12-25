@@ -56,6 +56,7 @@ jobs:
       - run: tests/boot/boot.py test
       - run: tests/boot/boot.py ui build/screenshots
       - run: tests/boot/phone.py build/screenshots
+      - run: tests/phone/start.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

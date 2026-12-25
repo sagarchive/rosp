@@ -22,7 +22,15 @@ Wi-Fi, calls, sound, camera, storage and charging control do not work anywhere. 
 - `rosp-phone.img`: everything.
 - `rosp-phone-safe.img`: **recovery**. It starts without the drivers for buttons and touch, and opens the developer screen. Use it when the first one hangs or restarts the phone.
 
-You need an unlocked bootloader, a computer with `fastboot`, and a charged battery. Do not use `fastboot flash`: every command here only loads into memory.
+With an unlocked bootloader, a charged battery and a Mac or Linux computer, one command does the rest, including downloads:
+
+```sh
+tools/phone/start.sh         # or: tools/phone/start.sh safe
+```
+
+It recognizes the phone, stops if ROSP has no image for it, and never writes to it. `tools/phone/bundle.sh OUTPUT` makes one file of it, with ROSP inside, for a computer without this repository.
+
+By hand, you also need `fastboot`. Do not use `fastboot flash`: every command here only loads into memory.
 
 1. Download the [lk2nd](https://github.com/msm8916-mainline/lk2nd/releases) bootloader for the phone's chip: `lk2nd-msm8916.img` for a Snapdragon 410 to 415, 615 or 616, `lk2nd-msm8952.img` for a 425 or 430, `lk2nd-msm8953.img` for a 450, 625, 626 or 632.
 2. Start the phone in fastboot mode and connect it.

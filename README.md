@@ -43,6 +43,7 @@ tools/build.sh test
 tests/boot/boot.py test            # boots and tests from inside; needs `pip install bumble`
 tests/boot/boot.py ui screenshots  # boots and taps through the interface
 tests/boot/phone.py screenshots    # starts the phone image the way a phone does
+tests/phone/start.sh               # checks the script that starts ROSP on a phone
 tests/radio/wifi.sh                # checks WPA2 with aircrack-ng
 tests/android/test.sh              # checks the Android app without a phone
 ```
