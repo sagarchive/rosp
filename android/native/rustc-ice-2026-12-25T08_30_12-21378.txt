@@ -1,0 +1,33 @@
+thread 'rustc' panicked at /usr/src/rustc-1.97.1/compiler/rustc_codegen_ssa/src/back/linker.rs:228:5:
+assertion failed: l.is_cc()
+stack backtrace:
+   0:     0x7f286b23508b - <unknown>
+   1:     0x7f286b234fd5 - <std[a36b2acbb7244820]::backtrace::Backtrace>::force_capture
+   2:     0x7f286298bd2b - <unknown>
+   3:     0x7f286b24aaa2 - std[a36b2acbb7244820]::panicking::panic_with_hook
+   4:     0x7f286b227aa4 - <unknown>
+   5:     0x7f286b21e2c9 - <unknown>
+   6:     0x7f286b22918d - __rustc[e5c730d067dcbd95]::rust_begin_unwind
+   7:     0x7f286b29c2cc - core[d02227d95102318a]::panicking::panic_fmt
+   8:     0x7f286b29c292 - core[d02227d95102318a]::panicking::panic
+   9:     0x7f2869bf819a - <unknown>
+  10:     0x7f2869b232f6 - <unknown>
+  11:     0x7f2869b1787f - <unknown>
+  12:     0x7f2869b12fc5 - rustc_codegen_ssa[d1f1729a18019b0b]::back::link::link_binary
+  13:     0x7f2862ddc7c5 - <rustc_codegen_llvm[54dfb183d584064c]::LlvmCodegenBackend as rustc_codegen_ssa[d1f1729a18019b0b]::traits::backend::CodegenBackend>::link
+  14:     0x7f2862d10b98 - <rustc_interface[9d20743ef6c658e4]::queries::Linker>::link
+  15:     0x7f286299aa46 - <unknown>
+  16:     0x7f286298d51a - <unknown>
+  17:     0x7f28629dc002 - <unknown>
+  18:     0x7f286298361c - <unknown>
+  19:     0x7f286299b47e - <unknown>
+  20:     0x7f286b2559cf - <unknown>
+  21:     0x7f285d29c874 - start_thread
+                               at ./nptl/pthread_create.c:447:8
+  22:     0x7f285d329b0c - clone3
+                               at ./misc/../sysdeps/unix/sysv/linux/x86_64/clone3.S:78:0
+  23:                0x0 - <unknown>
+
+
+rustc version: 1.97.1 (8bab26f4f 2026-07-14) (built from a source tarball)
+platform: x86_64-unknown-linux-gnu

@@ -20,11 +20,17 @@ use rosp_contracts::{Result, RospError};
 use rosp_dalvik::{Host, Ref, Trap, Vm, VmConfig, VmResult};
 use rosp_ui::{Canvas, Rect, Text};
 
-/// Pixels per dp.
-pub const DENSITY: f32 = 1.5;
+/// The part of the screen an app gets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Window {
+    pub bounds: Rect,
+    /// Pixels per dp.
+    pub density: f32,
+}
 
 /// Framework state reachable from native methods through `Vm::ext`.
 pub(crate) struct State {
+    pub density: f32,
     pub apk: Rc<[u8]>,
     pub resources: Rc<ResourceTable>,
     pub manifest: Manifest,
@@ -65,7 +71,7 @@ impl App {
         apk: Vec<u8>,
         host: Box<dyn Host>,
         config: VmConfig,
-        bounds: Rect,
+        window: Window,
     ) -> Result<core::result::Result<Self, Stop>> {
         let apk: Rc<[u8]> = apk.into();
         let file = ApkFile::open(&apk)?;
@@ -85,6 +91,7 @@ impl App {
         }
         vm.ext = Box::new(State {
             resources: Rc::new(file.resources()?),
+            density: window.density,
             apk: apk.clone(),
             manifest,
             activity: 0,
@@ -97,7 +104,7 @@ impl App {
         let mut app = App {
             vm,
             text: Text::new(),
-            bounds,
+            bounds: window.bounds,
         };
         let class = format!("L{};", launcher.replace('.', "/"));
         Ok(match app.start(&class) {

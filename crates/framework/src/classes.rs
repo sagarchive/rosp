@@ -395,7 +395,8 @@ pub static CLASSES: &[ClassDecl] = &[
                     "<init>(Landroid/content/Context;)V",
                     a,
                 )?;
-                set_int(vm, a[0], "textSize", dp(14.0))?;
+                let size = dp(vm, 14.0)?;
+                set_int(vm, a[0], "textSize", size)?;
                 set_int(vm, a[0], "textColor", 0xFF2A2A2Au32 as i32)?;
                 Ok(0)
             }),
@@ -421,7 +422,8 @@ pub static CLASSES: &[ClassDecl] = &[
                 }
             }),
             ("setTextSize(F)V", 0, |vm, a| {
-                set_int(vm, a[0], "textSize", dp(f32::from_bits(a[1])))?;
+                let size = dp(vm, f32::from_bits(a[1]))?;
+                set_int(vm, a[0], "textSize", size)?;
                 dirty(vm)
             }),
             setter!("setTextColor(I)V", "textColor"),
@@ -435,8 +437,9 @@ pub static CLASSES: &[ClassDecl] = &[
             vm.call_static("Landroid/widget/TextView;", init, a)?;
             set_int(vm, a[0], "textColor", -1)?;
             set_int(vm, a[0], "gravity", 0x11)?;
+            let padding = dp(vm, 13.0)?;
             for side in ["paddingTop", "paddingBottom", "paddingLeft", "paddingRight"] {
-                set_int(vm, a[0], side, dp(13.0))?;
+                set_int(vm, a[0], side, padding)?;
             }
             Ok(0)
         })],

@@ -2,7 +2,7 @@
 
 An operating system written in Rust that runs unmodified Android APKs, with its own kernel, runtime and framework. No Linux and no ART.
 
-It boots in QEMU today. It does not run on a phone, and it runs only apps that stay within the small part of Android listed in the [compatibility matrix](docs/compatibility-matrix.md).
+As an operating system it boots only in QEMU. On phones, its runtime and launcher can run [as an ordinary app](#on-an-android-phone). Either way, it runs only apps that stay within the small part of Android listed in the [compatibility matrix](docs/compatibility-matrix.md).
 
 ![Launcher, two apps and the network panel](docs/images/screens.png)
 
@@ -27,6 +27,14 @@ tools/run.sh
 
 Click an icon to open an app. Click the status bar for the network panel.
 
+`tools/run.sh` uses hardware virtualization on Apple Silicon and on ARM Linux with KVM. That path is new and has not been tested; if it fails, run `ROSP_ACCEL=tcg tools/run.sh`.
+
+## On an Android phone
+
+`android/build.sh` makes `build/ROSP.apk`, for 64-bit ARM phones with Android 7 or newer. CI also attaches it to every run. It needs no root and asks for no permissions. **Open APK** in its launcher tries any APK on ROSP's runtime; most will stop and say which class is missing.
+
+Android still runs the phone. The app contains ROSP's runtime, framework and launcher, not its kernel.
+
 ## Test
 
 ```sh
@@ -35,6 +43,7 @@ tools/build.sh test
 tests/boot/boot.py test            # boots and tests from inside; needs `pip install bumble`
 tests/boot/boot.py ui screenshots  # boots and taps through the interface
 tests/radio/wifi.sh                # checks WPA2 with aircrack-ng
+tests/android/test.sh              # checks the Android app without a phone
 ```
 
 CI runs all of these on every push.
@@ -51,6 +60,7 @@ CI runs all of these on every push.
 | `crates/runtime/dalvik` | DEX runtime and `java.*` classes |
 | `crates/framework` | `android.*` classes |
 | `crates/ui` | Drawing and text |
+| `crates/embed`, `android` | ROSP as an Android app |
 | `crates/bluetooth`, `crates/wifi` | Radio protocol stacks |
 | `apps` | Sources of the test apps |
 | `tools` | Build scripts and inspection tools |
@@ -60,6 +70,8 @@ CI runs all of these on every push.
 - [Architecture](docs/architecture.md)
 - [Compatibility matrix](docs/compatibility-matrix.md)
 - [Milestone tracker](docs/milestone-tracker.md)
+- [Subsystem audit](docs/subsystem-audit.md)
+- [Performance](docs/performance.md)
 - [Risk register](docs/risk-register.md)
 
 The bundled font is a subset of Inter, under the SIL Open Font License (`crates/ui/assets/OFL.txt`).

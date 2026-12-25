@@ -6,6 +6,7 @@ members = [
     "crates/contracts",
     "crates/formats/dex-format",
     "crates/formats/apk-format",
+    "crates/embed",
     "crates/framework",
     "crates/kcore",
     "crates/runtime/dalvik",
@@ -16,7 +17,7 @@ members = [
     "tools/mkimage",
 ]
 # Bare-metal targets, built separately; see docs/architecture.md.
-exclude = ["kernel", "user"]
+exclude = ["android/native", "kernel", "user"]
 
 # The parsers and the interpreter are too slow to test unoptimized.
 [profile.dev]

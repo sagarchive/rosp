@@ -1,0 +1,9 @@
+[package]
+name = "rosp-embed"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rosp-dalvik = { path = "../runtime/dalvik" }
+rosp-framework = { path = "../framework" }
+rosp-ui = { path = "../ui" }

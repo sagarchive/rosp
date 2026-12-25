@@ -1,6 +1,6 @@
 //! View tree: inflation, layout, drawing and hit testing.
 
-use crate::{DENSITY, State, state};
+use crate::{State, state};
 use alloc::{format, string::String, vec::Vec};
 use rosp_apk_format::{
     ApkFile,
@@ -53,15 +53,9 @@ pub fn set_int(vm: &mut Vm, view: Ref, field: &str, value: i32) -> VmResult<()> 
     vm.set_field(view, field, value as u32 as u64)
 }
 
-pub fn dp(value: f32) -> i32 {
-    (value * DENSITY + 0.5) as i32
-}
-
-fn px(value: &Value) -> Option<i32> {
-    match value {
-        Value::Dimension(_) => value.dimension_px(DENSITY).map(|v| (v + 0.5) as i32),
-        _ => value.as_int(),
-    }
+/// Convert dp to pixels.
+pub fn dp(vm: &mut Vm, value: f32) -> VmResult<i32> {
+    Ok((value * state(vm)?.density + 0.5) as i32)
 }
 
 /// Build the views of a compiled layout.
@@ -89,7 +83,15 @@ fn build(vm: &mut Vm, element: &Element, res: &ResourceTable) -> VmResult<Ref> {
         "View" | "ViewGroup" => format!("Landroid/view/{};", element.name),
         name => format!("Landroid/widget/{name};"),
     };
-    let context = state(vm)?.activity;
+    let State {
+        activity: context,
+        density,
+        ..
+    } = *state(vm)?;
+    let px = |value: &Value| match value {
+        Value::Dimension(_) => value.dimension_px(density).map(|v| (v + 0.5) as i32),
+        _ => value.as_int(),
+    };
     let view = vm.construct(&class, "<init>(Landroid/content/Context;)V", &[context])?;
     vm.pin(view);
     let is_text = vm.is_instance(view, TEXT_VIEW)?;
@@ -162,9 +164,7 @@ fn build(vm: &mut Vm, element: &Element, res: &ResourceTable) -> VmResult<Ref> {
                 let text = vm.string(text)?;
                 vm.set_field(view, "text", text as u64)?;
             }
-            attr::TEXT_SIZE if is_text => {
-                set_int(vm, view, "textSize", px(value).unwrap_or(dp(14.0)))?
-            }
+            attr::TEXT_SIZE if is_text => set_int(vm, view, "textSize", px(value).unwrap_or(14))?,
             attr::TEXT_COLOR if is_text => {
                 if let Value::Color(color) = value {
                     set_int(vm, view, "textColor", *color as i32)?;
@@ -385,7 +385,8 @@ impl Layout<'_> {
         let button = self.vm.is_instance(view, BUTTON)?;
         if button {
             let color = if background == 0 { ACCENT } else { background };
-            canvas.fill_round(at.inset(dp(3.0)), dp(8.0), color);
+            let (gap, radius) = (dp(self.vm, 3.0)?, dp(self.vm, 8.0)?);
+            canvas.fill_round(at.inset(gap), radius, color);
         } else if background != 0 {
             canvas.fill(at, background);
         }

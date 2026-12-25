@@ -1,13 +1,17 @@
 //! Launches the fixture APKs and drives them as a user would.
 
 use rosp_dalvik::{Host, VmConfig};
-use rosp_framework::{App, Stop};
+use rosp_framework::{App, Stop, Window};
 use rosp_ui::{Canvas, Rect};
 use std::{cell::RefCell, rc::Rc};
 
 const HELLO: &[u8] = include_bytes!("../../../tests/fixtures/apps/hello.apk");
 const COUNTER: &[u8] = include_bytes!("../../../tests/fixtures/apps/counter.apk");
 const SCREEN: Rect = Rect::new(0, 0, 480, 800);
+const WINDOW: Window = Window {
+    bounds: SCREEN,
+    density: 1.5,
+};
 
 #[derive(Clone, Default)]
 struct Phone {
@@ -28,7 +32,7 @@ impl Host for Phone {
 
 fn launch(apk: &[u8], phone: &Phone) -> App {
     let host = Box::new(phone.clone());
-    match App::launch(apk.to_vec(), host, VmConfig::default(), SCREEN).unwrap() {
+    match App::launch(apk.to_vec(), host, VmConfig::default(), WINDOW).unwrap() {
         Ok(app) => app,
         Err(stop) => panic!("{stop:?}"),
     }
@@ -106,7 +110,7 @@ fn tampered_apk_does_not_run() {
     let at = apk.len() / 2;
     apk[at] ^= 1;
     let host = Box::new(Phone::default());
-    assert!(App::launch(apk, host, VmConfig::default(), SCREEN).is_err());
+    assert!(App::launch(apk, host, VmConfig::default(), WINDOW).is_err());
 }
 
 #[test]
@@ -116,7 +120,7 @@ fn heap_limit_stops_the_app_not_the_host() {
         ..VmConfig::default()
     };
     let host = Box::new(Phone::default());
-    let stop = App::launch(COUNTER.to_vec(), host, config, SCREEN)
+    let stop = App::launch(COUNTER.to_vec(), host, config, WINDOW)
         .unwrap()
         .err();
     match stop {

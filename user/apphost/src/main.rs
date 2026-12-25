@@ -11,7 +11,7 @@ extern crate alloc;
 use alloc::{boxed::Box, vec::Vec};
 use rosp_dalvik::{Host, Vm, VmConfig};
 use rosp_dex_format::DexArchive;
-use rosp_framework::{App, Stop};
+use rosp_framework::{App, Stop, Window};
 use rosp_rt::{Shared, abi::window, log_bytes, millis, println, receive, request};
 use rosp_ui::{Canvas, Rect};
 
@@ -95,8 +95,11 @@ fn tell(message: &[u32]) -> Result<(), Failure> {
 fn run_app(path: &str, width: i32, height: i32) -> Result<(), Failure> {
     let started = millis();
     let apk = rosp_rt::read_file(path).map_err(text)?;
-    let bounds = Rect::new(0, 0, width, height);
-    let mut app = match App::launch(apk, Box::new(Process), CONFIG, bounds).map_err(text)? {
+    let window = Window {
+        bounds: Rect::new(0, 0, width, height),
+        density: 1.5,
+    };
+    let mut app = match App::launch(apk, Box::new(Process), CONFIG, window).map_err(text)? {
         Ok(app) => app,
         Err(stop) => return finish(stop),
     };

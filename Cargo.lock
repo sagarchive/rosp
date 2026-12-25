@@ -596,6 +596,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosp-embed"
+version = "0.1.0"
+dependencies = [
+ "rosp-dalvik",
+ "rosp-framework",
+ "rosp-ui",
+]
+
+[[package]]
 name = "rosp-framework"
 version = "0.1.0"
 dependencies = [

@@ -63,3 +63,32 @@ jobs:
             build/release
             build/screenshots
           if-no-files-found: ignore
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            android/native/target
+          key: android-${{ hashFiles('rust-toolchain.toml', 'android/native/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: android-${{ hashFiles('rust-toolchain.toml', 'android/native/Cargo.lock') }}-
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends default-jdk-headless aapt dalvik-exchange \
+            apksigner zipalign libandroid-23-java clang lld llvm qemu-user gcc-aarch64-linux-gnu \
+            libc6-dev-arm64-cross
+      - run: rustup component add rustfmt clippy && rustup target add aarch64-linux-android
+      - run: cargo fmt -- --check && cargo clippy --release --locked -- -D warnings
+        working-directory: android/native
+      - run: android/build.sh
+      - run: tests/android/test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ROSP-android
+          path: |
+            build/ROSP.apk
+            build/*.png
+          if-no-files-found: ignore
