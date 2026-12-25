@@ -1,39 +1,65 @@
 # ROSP (Rust Open Source Project)
 
-A Rust-native, privacy-first, Android-compatible operating system, at a very early stage. The goal is to run unmodified Android APKs on Rust implementations of the platform.
+An operating system written in Rust that runs unmodified Android APKs, with its own kernel, runtime and framework. No Linux and no ART.
 
-Today the repository holds file-format parsers and two inspection tools. There is no runtime or bootable OS yet.
+It boots in QEMU today. It does not run on a phone, and it runs only apps that stay within the small part of Android listed in the [compatibility matrix](docs/compatibility-matrix.md).
+
+![Launcher, two apps and the network panel](docs/images/screens.png)
 
 ## What works
 
-- **DEX parsing** for versions 035 to 041, including MUTF-8 strings. Files with a bad Adler-32 checksum or SHA-1 signature are rejected.
-- **APK inspection**: lists ZIP entries, detects `AndroidManifest.xml` and finds native libraries.
+- **Kernel** for AArch64: memory protection, preemptive processes, IPC, shared memory, and virtio drivers for disk, network, display, pointer and entropy.
+- **Apps**: each APK's signature is verified (v2 or v3), then it runs in its own process under its own UID.
+- **DEX runtime**: verifier, interpreter, garbage collector and a core library. Its output is compared line by line with a stock JVM.
+- **Framework**: activities, XML layouts, text, buttons, click handlers and timers.
+- **Network control**: every connection is recorded against the app that made it. Apps without the `INTERNET` permission send nothing, and blocking an app cuts its open connections.
+- **Bluetooth LE** central and **WPA2** station, as protocol stacks. They are tested against independent implementations, but there are no drivers for real radios.
 
-## Not yet supported
+## Build and run
 
-- Parsing the DEX files inside an APK (`apk-inspect` reports an empty list)
-- Decompressing APK entries
-- APK signature verification
-- Executing any code
+Needs Rust (the version is pinned in `rust-toolchain.toml`) and QEMU.
+
+```sh
+rustup target add aarch64-unknown-none-softfloat
+tools/build.sh
+tools/run.sh
+```
+
+Click an icon to open an app. Click the status bar for the network panel.
+
+## Test
+
+```sh
+cargo test --workspace             # host tests
+tools/build.sh test
+tests/boot/boot.py test            # boots and tests from inside; needs `pip install bumble`
+tests/boot/boot.py ui screenshots  # boots and taps through the interface
+tests/radio/wifi.sh                # checks WPA2 with aircrack-ng
+```
+
+CI runs all of these on every push.
 
 ## Layout
 
 | Path | Contents |
 |------|----------|
-| `crates/contracts` | Shared types and errors |
-| `crates/formats/dex-format` | DEX parser |
-| `crates/formats/apk-format` | APK (ZIP) parser |
-| `tools/dex-inspect` | Prints the structure of a DEX file |
-| `tools/apk-inspect` | Prints APK contents as JSON |
-| `tests/fixtures` | Sample Java class, DEX and APK |
+| `kernel` | Kernel: boot, memory, scheduling, system calls, drivers |
+| `user` | Programs that run on it: system server, app host, tests |
+| `crates/abi` | System-call interface shared by both |
+| `crates/kcore` | Kernel logic that is testable on the host |
+| `crates/formats` | DEX, APK, signature, manifest and resource parsers |
+| `crates/runtime/dalvik` | DEX runtime and `java.*` classes |
+| `crates/framework` | `android.*` classes |
+| `crates/ui` | Drawing and text |
+| `crates/bluetooth`, `crates/wifi` | Radio protocol stacks |
+| `apps` | Sources of the test apps |
+| `tools` | Build scripts and inspection tools |
 
-## Build and run
+## Documentation
 
-Requires Rust 1.100.1, pinned in `rust-toolchain.toml`.
+- [Architecture](docs/architecture.md)
+- [Compatibility matrix](docs/compatibility-matrix.md)
+- [Milestone tracker](docs/milestone-tracker.md)
+- [Risk register](docs/risk-register.md)
 
-```sh
-cargo build --workspace
-cargo test --workspace
-cargo run -p dex-inspect -- tests/fixtures/classes.dex
-cargo run -p apk-inspect -- tests/fixtures/test.apk
-```
+The bundled font is a subset of Inter, under the SIL Open Font License (`crates/ui/assets/OFL.txt`).

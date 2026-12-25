@@ -1,0 +1,21 @@
+# Risk register
+
+| # | Risk | Impact | Response |
+|---|------|--------|----------|
+| R1 | Android's API is enormous, and most apps use much more of it than ROSP has | Few real apps run | Choose APIs by measuring real APKs. Keep failures explicit |
+| R2 | Phone hardware needs vendor firmware and undocumented GPU, modem and camera drivers | No phone support | Start with a documented board. Consider Linux as a driver host for phones |
+| R3 | Popular apps need Google Play Services | They will not run | Out of scope by decision. State it plainly to users |
+| R4 | Native libraries expect Linux system calls and Bionic | Most games and many apps fail | M8. The kernel needs a Linux-compatible call layer |
+| R5 | The kernel is new and has had no outside review | Undiscovered sandbox escapes | Fuzzing and isolation tests in CI. Do not store real data on ROSP |
+| R6 | The interpreter is slow and has no JIT | Poor performance and battery life | M15. Measure first |
+| R7 | Trademark and API licensing (the Android name, Java APIs) | Legal exposure | Get legal advice before distributing or marketing |
+| R8 | The repository has no license | Others cannot legally use or contribute | The owner must choose one |
+
+## Known security gaps
+
+- User programs load at fixed addresses (no ASLR).
+- The system image is checked against a hash inside the kernel, but nothing checks the kernel.
+- The data disk is neither encrypted nor authenticated.
+- The verifier does not track register types. See the architecture notes for why this cannot break the sandbox.
+- One core and no hyperthreading, so speculative-execution attacks between processes have not been considered.
+- Devices are trusted to read and write only the memory they are given: there is no IOMMU.
