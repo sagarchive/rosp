@@ -1,5 +1,5 @@
 use rosp_contracts::RospError;
-use rosp_dex_format::{DexArchive, DexFile};
+use rosp_dex_format::{DexArchive, DexFile, NO_INDEX};
 use std::{env, fs, process::exit};
 
 fn main() {
@@ -20,33 +20,20 @@ fn run() -> Result<(), RospError> {
     })?;
     let archive = DexArchive::parse(&data)?;
 
-    match archive {
-        DexArchive::Single(dex) => print_dex(&dex, &data, &path)?,
-        DexArchive::Container(container) => {
-            println!("DEX file: {path:?} (041 container)");
-            println!(
-                "  container_size = {}, header_offset = {}",
-                container.container_header.container_size, container.container_header.header_offset
-            );
-            for (i, dex) in container.dex_files.iter().enumerate() {
-                println!("  --- section {i} ---");
-                print_dex(dex, &data, &path)?;
-            }
-        }
+    for (i, dex) in archive.files.iter().enumerate() {
+        println!(
+            "DEX file: {path:?} (section {i}, {} bytes total)",
+            data.len()
+        );
+        print_dex(dex)?;
     }
-
     Ok(())
 }
 
-fn print_dex(dex: &DexFile, _data: &[u8], path: &str) -> Result<(), RospError> {
-    println!("DEX file: {path:?}");
+fn print_dex(dex: &DexFile) -> Result<(), RospError> {
     println!("  magic = {:?}", String::from_utf8_lossy(&dex.header.magic));
     println!("  checksum = {:08x}", dex.header.checksum);
-    println!(
-        "  file_size = {} (buffer = {})",
-        dex.header.file_size,
-        _data.len()
-    );
+    println!("  file_size = {}", dex.header.file_size);
     println!("  header_size = {}", dex.header.header_size);
     println!("  endian_tag = {:08x}", dex.header.endian_tag);
     println!(
@@ -69,7 +56,7 @@ fn print_dex(dex: &DexFile, _data: &[u8], path: &str) -> Result<(), RospError> {
         let name = dex
             .type_at(class.class_idx as usize)
             .unwrap_or("<bad index>");
-        let super_name: &str = if class.superclass_idx == u32::MAX {
+        let super_name: &str = if class.superclass_idx == NO_INDEX {
             "none"
         } else {
             dex.type_at(class.superclass_idx as usize)
@@ -80,48 +67,44 @@ fn print_dex(dex: &DexFile, _data: &[u8], path: &str) -> Result<(), RospError> {
             class.access_flags
         );
         let data = &dex.class_data[i];
-        for field in &data.fields {
+        for field in data.fields() {
             println!(
-                "    field idx={} access_flags=0x{:x}",
-                field.field_idx, field.access_flags
+                "    field {} idx={} access_flags=0x{:x}",
+                dex.field_name(field.field_idx as usize)?,
+                field.field_idx,
+                field.access_flags
             );
         }
-        for method in &data.methods {
-            let mname = dex
-                .method_name(method.method_idx as usize)
-                .unwrap_or("<bad index>");
+        for method in data.methods() {
             println!(
-                "    method {mname} idx={} access_flags=0x{:x} code={}",
+                "    method {} idx={} access_flags=0x{:x} code={}",
+                dex.method_name(method.method_idx as usize)?,
                 method.method_idx,
                 method.access_flags,
                 method.code.is_some()
             );
-            if let Some(code) = &method.code {
-                println!(
-                    "      registers={} ins={} outs={} tries={} insns={} catch_handlers={} catch_all={}",
-                    code.registers_size,
-                    code.ins_size,
-                    code.outs_size,
-                    code.tries_size,
-                    code.insns_size,
-                    code.catch_handlers.len(),
-                    code.catch_all_addr
-                );
-                for t in &code.tries {
+            let Some(code) = &method.code else { continue };
+            println!(
+                "      registers={} ins={} outs={} insns={}",
+                code.registers_size,
+                code.ins_size,
+                code.outs_size,
+                code.insns.len()
+            );
+            for t in &code.tries {
+                println!("        try: start={} insns={}", t.start_addr, t.insn_count);
+                for h in &t.catches {
                     println!(
-                        "        try: start={} insns={} handler_off={}",
-                        t.start_addr, t.insn_count, t.handler_off
+                        "          catch {} at {}",
+                        dex.type_at(h.type_idx as usize)?,
+                        h.address
                     );
                 }
-                for h in &code.catch_handlers {
-                    println!(
-                        "        catch: type_idx={} address={}",
-                        h.type_idx, h.address
-                    );
+                if let Some(at) = t.catch_all {
+                    println!("          catch all at {at}");
                 }
             }
         }
     }
-
     Ok(())
 }

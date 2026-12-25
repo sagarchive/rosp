@@ -6,4 +6,3 @@ edition = "2024"
 [dependencies]
 rosp-apk-format = { path = "../../crates/formats/apk-format" }
 rosp-contracts = { path = "../../crates/contracts" }
-rosp-dex-format = { path = "../../crates/formats/dex-format" }

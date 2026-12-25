@@ -1,6 +1,7 @@
+//! Print an APK's identity, signature and code as JSON.
+
 use rosp_apk_format::ApkFile;
 use rosp_contracts::RospError;
-use rosp_dex_format::DexArchive;
 use std::{env, fs, process::exit};
 
 fn main() {
@@ -10,85 +11,86 @@ fn main() {
     }
 }
 
+/// JSON string literal. Names inside an APK are attacker-controlled.
+fn quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out + "\""
+}
+
+fn list<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> String {
+    let items: Vec<_> = items.into_iter().map(|s| quote(s.as_ref())).collect();
+    format!("[{}]", items.join(", "))
+}
+
 fn run() -> Result<(), RospError> {
     let path = env::args().nth(1).ok_or(RospError::Invalid {
         field: "arguments",
         reason: "usage: apk-inspect <file.apk>",
     })?;
-
-    let data = fs::read(&path).map_err(|source| RospError::Io {
-        source: source.to_string(),
+    let data = fs::read(&path).map_err(|e| RospError::Io {
+        source: e.to_string(),
     })?;
-    let apk = ApkFile::parse(&data)?;
+    let apk = ApkFile::open(&data)?;
 
-    // Output machine-readable JSON.
-    print!("{{");
-    print!("\"file\": {:?}, ", path);
-    print!("\"entries\": {}, ", apk.entries.len());
-    print!("\"manifest_present\": {}, ", apk.manifest.is_some());
-    print!("\"native_libs\": [");
-    for (i, (name, _)) in apk.native_libs.iter().enumerate() {
-        if i > 0 {
-            print!(", ");
+    println!("{{");
+    println!("  \"file\": {},", quote(&path));
+    println!("  \"entries\": {},", apk.zip.entries.len());
+    match apk.verify() {
+        Ok(sig) => {
+            let certs = sig
+                .cert_sha256
+                .iter()
+                .map(|c| c.iter().map(|b| format!("{b:02x}")).collect::<String>());
+            println!(
+                "  \"signature\": {{\"valid\": true, \"scheme\": {}, \"cert_sha256\": {}}},",
+                sig.scheme,
+                list(certs)
+            );
         }
-        print!("{:?}", name);
+        Err(e) => println!(
+            "  \"signature\": {{\"valid\": false, \"error\": {}}},",
+            quote(&e.to_string())
+        ),
     }
-    print!("], ");
-    print!("\"dex_files\": [");
-    for (i, dex) in apk.dex_files.iter().enumerate() {
-        if i > 0 {
-            print!(", ");
-        }
-        match dex {
-            DexArchive::Single(d) => {
-                print!("{{\"type\": \"single\", \"classes\": {}}}", d.classes.len());
-            }
-            DexArchive::Container(c) => {
-                print!(
-                    "{{\"type\": \"container\", \"sections\": {}}}",
-                    c.dex_files.len()
-                );
-            }
-        }
+    // A manifest that is not compiled XML should not hide the rest of the APK.
+    match apk.manifest() {
+        Ok(Some(m)) => println!(
+            "  \"manifest\": {{\"package\": {}, \"label\": {}, \"version_code\": {}, \"min_sdk\": {}, \"target_sdk\": {}, \"launcher\": {}, \"permissions\": {}}},",
+            quote(&m.package),
+            quote(&m.label),
+            m.version_code,
+            m.min_sdk,
+            m.target_sdk,
+            m.launcher.as_deref().map_or("null".into(), quote),
+            list(&m.permissions)
+        ),
+        Ok(None) => println!("  \"manifest\": null,"),
+        Err(e) => println!("  \"manifest\": {{\"error\": {}}},", quote(&e.to_string())),
     }
-    print!("], ");
-    print!("\"classes\": [");
-    for (di, dex) in apk.dex_files.iter().enumerate() {
-        match dex {
-            DexArchive::Single(d) => {
-                for (ci, class) in d.classes.iter().enumerate() {
-                    if di > 0 || ci > 0 {
-                        print!(", ");
-                    }
-                    let type_name = d.type_at(class.class_idx as usize).unwrap_or("<bad>");
-                    print!(
-                        "{{\"dex\": {di}, \"class\": {:?}, \"super\": {:?}, \"methods\": {}}}",
-                        type_name,
-                        d.type_at(class.superclass_idx as usize).unwrap_or("<none>"),
-                        d.class_data[ci].methods.len()
-                    );
-                }
-            }
-            DexArchive::Container(c) => {
-                for (ci, d) in c.dex_files.iter().enumerate() {
-                    for (ci2, class) in d.classes.iter().enumerate() {
-                        if di > 0 || ci > 0 || ci2 > 0 {
-                            print!(", ");
-                        }
-                        let type_name = d.type_at(class.class_idx as usize).unwrap_or("<bad>");
-                        print!(
-                            "{{\"dex\": {di}.{ci}, \"class\": {:?}, \"super\": {:?}, \"methods\": {}}}",
-                            type_name,
-                            d.type_at(class.superclass_idx as usize).unwrap_or("<none>"),
-                            d.class_data[ci2].methods.len()
-                        );
-                    }
-                }
-            }
-        }
-    }
-    print!("]");
+    println!("  \"native_libs\": {},", list(apk.native_libs()));
+    let dex: Vec<_> = apk
+        .dex_files()?
+        .iter()
+        .map(|dex| {
+            let classes = dex
+                .classes
+                .iter()
+                .filter_map(|c| dex.type_at(c.class_idx as usize).ok());
+            format!(
+                "{{\"methods\": {}, \"classes\": {}}}",
+                dex.methods.len(),
+                list(classes)
+            )
+        })
+        .collect();
+    println!("  \"dex\": [{}]", dex.join(", "));
     println!("}}");
-
     Ok(())
 }

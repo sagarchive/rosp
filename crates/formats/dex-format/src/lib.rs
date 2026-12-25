@@ -3,9 +3,16 @@
 //! Zero-panic, bounds-checked parser for DEX files supporting magic versions
 //! `035`, `037`, `038`, `039`, `040`, and `041`. Version `041` uses the DEX
 //! container format (0x78-byte header with `container_size` and
-//! `header_offset`) and may contain multiple logical DEX sections inside a
-//! single file.
+//! `header_offset`) and may contain several logical DEX files whose offsets
+//! are all relative to the start of the container.
+//!
+//! Layout reference: <https://source.android.com/docs/core/runtime/dex-format>
 
+#![no_std]
+
+extern crate alloc;
+
+use alloc::{string::String, vec::Vec};
 use rosp_contracts::{Result, RospError};
 use sha1::Digest;
 
@@ -18,8 +25,8 @@ const DEX_MAGIC_041: &[u8; 8] = b"dex\n041\0";
 
 const HEADER_SIZE_V3X: usize = 0x70;
 const HEADER_SIZE_V041: usize = 0x78;
-#[cfg(test)]
-const NO_INDEX: u32 = 0xFFFF_FFFF;
+/// `NO_INDEX`: the item (superclass, source file) is absent.
+pub const NO_INDEX: u32 = 0xFFFF_FFFF;
 
 // DEX header field offsets (0x70-byte header, all little-endian u32 unless noted).
 const OFF_CHECKSUM: usize = 0x08;
@@ -49,7 +56,7 @@ const OFF_DATA_OFF: usize = 0x6C;
 const OFF_CONTAINER_SIZE: usize = 0x70;
 const OFF_HEADER_OFFSET: usize = 0x74;
 
-/// DEX file header (0x70 bytes, all little-endian).
+/// DEX file header (0x70 bytes, or 0x78 for version 041; little-endian).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
     pub magic: [u8; 8],
@@ -75,72 +82,63 @@ pub struct Header {
     pub class_defs_off: u32,
     pub data_size: u32,
     pub data_off: u32,
-}
-
-/// DEX 041 container header (0x78 bytes).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContainerHeader {
-    pub magic: [u8; 8],
-    pub checksum: u32,
-    pub signature: [u8; 20],
-    pub file_size: u32,
-    pub header_size: u32,
-    pub endian_tag: u32,
-    pub link_size: u32,
-    pub link_off: u32,
-    pub map_off: u32,
-    pub string_ids_size: u32,
-    pub string_ids_off: u32,
-    pub type_ids_size: u32,
-    pub type_ids_off: u32,
-    pub proto_ids_size: u32,
-    pub proto_ids_off: u32,
-    pub field_ids_size: u32,
-    pub field_ids_off: u32,
-    pub method_ids_size: u32,
-    pub method_ids_off: u32,
-    pub class_defs_size: u32,
-    pub class_defs_off: u32,
-    pub data_size: u32,
-    pub data_off: u32,
+    /// Size of the whole container (equals `file_size` before 041).
     pub container_size: u32,
+    /// Offset of this header inside the container (0 before 041).
     pub header_offset: u32,
 }
 
-/// Resolved DEX proto: shorty, return type, and parameter types.
+/// Method prototype: shorty, return type and parameter types.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProtoId {
     pub shorty_idx: u32,
     pub return_type_idx: u32,
-    pub parameters_off: u32,
+    pub parameters: Vec<u16>,
 }
 
-/// Field identity: declaring class and field type.
+/// Field identity: declaring class, type and name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldId {
     pub class_idx: u16,
     pub type_idx: u16,
+    pub name_idx: u32,
 }
 
-/// Method identity: declaring class, proto, and name.
+/// Method identity: declaring class, proto and name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MethodId {
     pub class_idx: u16,
     pub proto_idx: u16,
-    pub name_idx: u16,
+    pub name_idx: u32,
+}
+
+/// Initial value of a static field.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EncodedValue {
+    Byte(i8),
+    Short(i16),
+    Char(u16),
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+    Boolean(bool),
+    String(u32),
+    Type(u32),
+    Null,
+    /// A kind this parser validates but does not represent (enum, array, ...).
+    Other(u8),
 }
 
 /// Class definition.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ClassDef {
     pub class_idx: u32,
     pub access_flags: u32,
     pub superclass_idx: u32,
-    pub interfaces_off: u32,
+    pub interfaces: Vec<u16>,
     pub source_file_idx: u32,
-    pub annotations_off: u32,
-    pub class_data_off: u32,
-    pub static_values_off: u32,
+    pub static_values: Vec<EncodedValue>,
 }
 
 /// One encoded field from class data.
@@ -150,44 +148,34 @@ pub struct EncodedField {
     pub access_flags: u32,
 }
 
-/// One try/catch range from a code item.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TryItem {
-    pub start_addr: u32,
-    pub insn_count: u16,
-    pub handler_off: u16,
-}
-
-/// One encoded catch handler entry.
+/// One typed catch clause.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatchHandler {
     pub type_idx: u32,
     pub address: u32,
 }
 
-/// One parsed code item (registers + instruction stream + exception handlers).
+/// One try range with its resolved handlers, in test order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TryItem {
+    pub start_addr: u32,
+    pub insn_count: u16,
+    pub catches: Vec<CatchHandler>,
+    pub catch_all: Option<u32>,
+}
+
+/// One parsed code item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Code {
     pub registers_size: u16,
     pub ins_size: u16,
     pub outs_size: u16,
-    pub tries_size: u16,
     pub debug_info_off: u32,
-    pub insns_size: u32,
     pub insns: Vec<u16>,
     pub tries: Vec<TryItem>,
-    pub catch_handlers: Vec<CatchHandler>,
-    pub catch_all_addr: u32,
 }
 
-/// Field/method data for one class.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClassData {
-    pub fields: Vec<EncodedField>,
-    pub methods: Vec<EncodedMethod>,
-}
-
-/// One encoded method from class data, with its parsed code item if present.
+/// One encoded method, with its code item unless abstract or native.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedMethod {
     pub method_idx: u32,
@@ -195,9 +183,30 @@ pub struct EncodedMethod {
     pub code: Option<Code>,
 }
 
-/// Fully parsed DEX file with all ID sections and class data resolved.
+/// Field and method data for one class.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClassData {
+    pub static_fields: Vec<EncodedField>,
+    pub instance_fields: Vec<EncodedField>,
+    pub direct_methods: Vec<EncodedMethod>,
+    pub virtual_methods: Vec<EncodedMethod>,
+}
+
+impl ClassData {
+    /// All methods, direct first.
+    pub fn methods(&self) -> impl Iterator<Item = &EncodedMethod> {
+        self.direct_methods.iter().chain(&self.virtual_methods)
+    }
+
+    /// All fields, static first.
+    pub fn fields(&self) -> impl Iterator<Item = &EncodedField> {
+        self.static_fields.iter().chain(&self.instance_fields)
+    }
+}
+
+/// Fully parsed logical DEX file. Owns its data.
 #[derive(Debug, Clone)]
-pub struct DexFile<'a> {
+pub struct DexFile {
     pub header: Header,
     pub strings: Vec<String>,
     pub types: Vec<String>,
@@ -206,22 +215,29 @@ pub struct DexFile<'a> {
     pub methods: Vec<MethodId>,
     pub classes: Vec<ClassDef>,
     pub class_data: Vec<ClassData>,
-    _source: &'a [u8],
 }
 
-/// One DEX 041 container holding multiple logical DEX sections.
+/// A DEX file on disk: one logical file, or several in a 041 container.
 #[derive(Debug, Clone)]
-pub struct DexContainer<'a> {
-    pub container_header: ContainerHeader,
-    pub dex_files: Vec<DexFile<'a>>,
-    _source: &'a [u8],
+pub struct DexArchive {
+    pub files: Vec<DexFile>,
 }
 
-/// Either a single DEX file or a 041 container with multiple sections.
-#[derive(Debug, Clone)]
-pub enum DexArchive<'a> {
-    Single(DexFile<'a>),
-    Container(DexContainer<'a>),
+const OVERFLOW: RospError = RospError::Invalid {
+    field: "offset",
+    reason: "arithmetic overflow",
+};
+
+fn invalid(field: &'static str, reason: &'static str) -> RospError {
+    RospError::Invalid { field, reason }
+}
+
+fn check(idx: usize, len: usize) -> Result<()> {
+    if idx < len {
+        Ok(())
+    } else {
+        Err(RospError::OutOfBounds { offset: idx, len })
+    }
 }
 
 // Bounds-checked reader over a DEX buffer. All reads use absolute offsets
@@ -247,6 +263,12 @@ impl<'a> Rdr<'a> {
             });
         }
         Ok(&self.buf[offset..end])
+    }
+
+    fn array<const N: usize>(&self, offset: usize) -> Result<[u8; N]> {
+        let mut out = [0; N];
+        out.copy_from_slice(self.window(offset, N)?);
+        Ok(out)
     }
 
     fn u8_at(&self, offset: usize) -> Result<u8> {
@@ -282,7 +304,6 @@ impl<'a> Rdr<'a> {
     }
 
     /// Signed LEB128 at `offset`; returns `(value, bytes consumed)`.
-    #[cfg(test)]
     fn sleb128_at(&self, offset: usize) -> Result<(i32, usize)> {
         let mut result: i32 = 0;
         let mut shift: i32 = 0;
@@ -291,13 +312,7 @@ impl<'a> Rdr<'a> {
             result |= ((byte & 0x7F) as i32) << shift;
             shift += 7;
             if byte & 0x80 == 0 {
-                if (byte & 0x40) != 0 {
-                    if shift >= 32 {
-                        return Err(RospError::Invalid {
-                            field: "sleb128",
-                            reason: "sign extension overflow",
-                        });
-                    }
+                if (byte & 0x40) != 0 && shift < 32 {
                     result |= -(1i32 << shift);
                 }
                 return Ok((result, i + 1));
@@ -339,6 +354,16 @@ impl<'a> Seq<'a> {
         Ok(v)
     }
 
+    /// A uleb128 element count. Every element takes at least one byte, so a
+    /// count larger than the buffer is rejected before it can allocate.
+    fn count(&mut self) -> Result<usize> {
+        let n = self.uleb128()? as usize;
+        if n > self.rdr.buf.len() {
+            return Err(invalid("count", "larger than the file"));
+        }
+        Ok(n)
+    }
+
     fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
         let end = self.pos.checked_add(n).ok_or(RospError::Invalid {
             field: "offset+length",
@@ -355,17 +380,6 @@ impl<'a> Seq<'a> {
         Ok(slice)
     }
 }
-// Decode a DEX string_data_item payload as Modified UTF-8 (MUTF-8 / CESU-8).
-//
-// The leading ULEB128 is utf16_size (number of 16-bit code units), not bytes.
-// MUTF-8 encoding rules:
-//   U+0000            -> 0xC0 0x80          (2 bytes, 1 utf16 unit)
-//   U+0001..U+007F    -> 1 byte             (1 utf16 unit)
-//   U+0080..U+07FF    -> 2 bytes            (1 utf16 unit)
-//   U+0800..U+FFFF    -> 3 bytes            (1 utf16 unit)
-//   U+10000..U+10FFFF -> CESU-8 surrogate pair, 6 bytes total (2 utf16 units)
-//
-// Reads at most `expected_units` utf16 units, then stops.
 // Decode a DEX string_data_item payload as Modified UTF-8 (MUTF-8 / CESU-8).
 //
 // The leading ULEB128 is utf16_size (number of 16-bit code units), not bytes.
@@ -515,124 +529,184 @@ fn sha1_signature(data: &[u8], file_size: usize) -> Result<[u8; 20]> {
     Ok(out)
 }
 
-/// Validate the DEX header Adler-32 checksum (over `0x0C..file_size`) and
-/// SHA-1 signature (over `0x20..file_size`).
-///
-/// The Adler-32 checksum covers the signature field, so it is computed
-/// over the full `0x0C..file_size` range as-is.
-fn validate_header_integrity(data: &[u8], header: &Header) -> Result<()> {
-    let file_size = header.file_size as usize;
-    if file_size > data.len() {
-        return Err(RospError::Truncated {
-            expected: file_size,
-            found: data.len(),
-        });
-    }
-
-    // Adler-32 over data[0x0C..file_size] as-is (signature included).
-    let expected_checksum = adler32(&data[0x0C..file_size]);
-    if expected_checksum != header.checksum {
-        return Err(RospError::Invalid {
-            field: "checksum",
-            reason: "Adler-32 mismatch",
-        });
-    }
-
-    // SHA-1 over data[0x20..file_size]
-    let expected_sig = sha1_signature(data, file_size)?;
-    if expected_sig != header.signature {
-        return Err(RospError::Invalid {
-            field: "signature",
-            reason: "SHA-1 mismatch",
-        });
-    }
-
-    Ok(())
-}
-
-impl<'a> DexFile<'a> {
-    /// Parse a single logical DEX file (0x70-byte header, versions 035-040)
-    /// from `data`. Zero panics on any input.
-    fn parse_single(data: &'a [u8]) -> Result<Self> {
-        if data.len() < HEADER_SIZE_V3X {
-            return Err(RospError::Truncated {
-                expected: HEADER_SIZE_V3X,
-                found: data.len(),
-            });
-        }
-        let rdr = Rdr::new(data);
-
-        let magic: [u8; 8] = rdr.window(0, 8)?.try_into().unwrap();
-        if magic != *DEX_MAGIC_038
-            && magic != *DEX_MAGIC_039
-            && magic != *DEX_MAGIC_035
-            && magic != *DEX_MAGIC_037
-            && magic != *DEX_MAGIC_040
-        {
+impl Header {
+    fn parse(rdr: &Rdr, at: usize) -> Result<Self> {
+        let magic: [u8; 8] = rdr.array(at)?;
+        let v041 = magic == *DEX_MAGIC_041;
+        let known = [
+            DEX_MAGIC_035,
+            DEX_MAGIC_037,
+            DEX_MAGIC_038,
+            DEX_MAGIC_039,
+            DEX_MAGIC_040,
+            DEX_MAGIC_041,
+        ];
+        if !known.contains(&&magic) {
             return Err(RospError::BadMagic {
-                expected: "dex\\n035\\0 | 037\\0 | 038\\0 | 039\\0 | 040\\0",
+                expected: "dex\\n035\\0 | 037\\0 | 038\\0 | 039\\0 | 040\\0 | 041\\0",
                 found: magic.to_vec(),
             });
         }
-
+        let u = |off: usize| rdr.u32_at(at.checked_add(off).ok_or(OVERFLOW)?);
+        let file_size = u(OFF_FILE_SIZE)?;
         let header = Header {
             magic,
-            checksum: rdr.u32_at(OFF_CHECKSUM)?,
-            signature: {
-                let b = rdr.window(OFF_SIGNATURE, 20)?;
-                b.try_into().unwrap()
+            checksum: u(OFF_CHECKSUM)?,
+            signature: rdr.array(at + OFF_SIGNATURE)?,
+            file_size,
+            header_size: u(OFF_HEADER_SIZE)?,
+            endian_tag: u(OFF_ENDIAN_TAG)?,
+            link_size: u(OFF_LINK_SIZE)?,
+            link_off: u(OFF_LINK_OFF)?,
+            map_off: u(OFF_MAP_OFF)?,
+            string_ids_size: u(OFF_STRING_IDS_SIZE)?,
+            string_ids_off: u(OFF_STRING_IDS_OFF)?,
+            type_ids_size: u(OFF_TYPE_IDS_SIZE)?,
+            type_ids_off: u(OFF_TYPE_IDS_OFF)?,
+            proto_ids_size: u(OFF_PROTO_IDS_SIZE)?,
+            proto_ids_off: u(OFF_PROTO_IDS_OFF)?,
+            field_ids_size: u(OFF_FIELD_IDS_SIZE)?,
+            field_ids_off: u(OFF_FIELD_IDS_OFF)?,
+            method_ids_size: u(OFF_METHOD_IDS_SIZE)?,
+            method_ids_off: u(OFF_METHOD_IDS_OFF)?,
+            class_defs_size: u(OFF_CLASS_DEFS_SIZE)?,
+            class_defs_off: u(OFF_CLASS_DEFS_OFF)?,
+            data_size: u(OFF_DATA_SIZE)?,
+            data_off: u(OFF_DATA_OFF)?,
+            container_size: if v041 {
+                u(OFF_CONTAINER_SIZE)?
+            } else {
+                file_size
             },
-            file_size: rdr.u32_at(OFF_FILE_SIZE)?,
-            header_size: rdr.u32_at(OFF_HEADER_SIZE)?,
-            endian_tag: rdr.u32_at(OFF_ENDIAN_TAG)?,
-            link_size: rdr.u32_at(OFF_LINK_SIZE)?,
-            link_off: rdr.u32_at(OFF_LINK_OFF)?,
-            map_off: rdr.u32_at(OFF_MAP_OFF)?,
-            string_ids_size: rdr.u32_at(OFF_STRING_IDS_SIZE)?,
-            string_ids_off: rdr.u32_at(OFF_STRING_IDS_OFF)?,
-            type_ids_size: rdr.u32_at(OFF_TYPE_IDS_SIZE)?,
-            type_ids_off: rdr.u32_at(OFF_TYPE_IDS_OFF)?,
-            proto_ids_size: rdr.u32_at(OFF_PROTO_IDS_SIZE)?,
-            proto_ids_off: rdr.u32_at(OFF_PROTO_IDS_OFF)?,
-            field_ids_size: rdr.u32_at(OFF_FIELD_IDS_SIZE)?,
-            field_ids_off: rdr.u32_at(OFF_FIELD_IDS_OFF)?,
-            method_ids_size: rdr.u32_at(OFF_METHOD_IDS_SIZE)?,
-            method_ids_off: rdr.u32_at(OFF_METHOD_IDS_OFF)?,
-            class_defs_size: rdr.u32_at(OFF_CLASS_DEFS_SIZE)?,
-            class_defs_off: rdr.u32_at(OFF_CLASS_DEFS_OFF)?,
-            data_size: rdr.u32_at(OFF_DATA_SIZE)?,
-            data_off: rdr.u32_at(OFF_DATA_OFF)?,
+            header_offset: if v041 { u(OFF_HEADER_OFFSET)? } else { 0 },
         };
-
-        if header.header_size as usize != HEADER_SIZE_V3X {
-            return Err(RospError::Invalid {
-                field: "header_size",
-                reason: "unsupported header size",
-            });
+        let want = if v041 {
+            HEADER_SIZE_V041
+        } else {
+            HEADER_SIZE_V3X
+        };
+        if header.header_size as usize != want {
+            return Err(invalid("header_size", "unsupported header size"));
         }
         if header.endian_tag != 0x12345678 {
-            return Err(RospError::Invalid {
-                field: "endian_tag",
-                reason: "not little-endian",
-            });
+            return Err(invalid("endian_tag", "not little-endian"));
         }
-        let file_size = header.file_size as usize;
-        if file_size > data.len() {
-            return Err(RospError::Truncated {
-                expected: file_size,
-                found: data.len(),
-            });
+        if header.header_offset as usize != at {
+            return Err(invalid("header_offset", "does not match position"));
         }
+        if (file_size as usize) < want {
+            return Err(invalid("file_size", "smaller than the header"));
+        }
+        Ok(header)
+    }
+}
 
-        validate_header_integrity(data, &header)?;
+/// Check Adler-32 (over `0x0C..file_size`) and SHA-1 (over `0x20..file_size`).
+/// For 041 these are applied to each logical file, which the format reference
+/// does not spell out.
+fn validate_integrity(file: &[u8], header: &Header) -> Result<()> {
+    if adler32(&file[0x0C..]) != header.checksum {
+        return Err(invalid("checksum", "Adler-32 mismatch"));
+    }
+    if sha1_signature(file, file.len())? != header.signature {
+        return Err(invalid("signature", "SHA-1 mismatch"));
+    }
+    Ok(())
+}
 
-        let strings = read_strings(&rdr, &header)?;
-        let types = read_types(&rdr, &header, &strings)?;
-        let protos = read_protos(&rdr, &header, &strings, &types)?;
-        let fields = read_fields(&rdr, &header)?;
-        let methods = read_methods(&rdr, &header)?;
-        let (classes, class_data) =
-            read_classes(&rdr, &header, &strings, &types, &protos, &fields, &methods)?;
+impl DexFile {
+    /// Parse the logical DEX file whose header is at `at`. Offsets are relative
+    /// to the start of `data`.
+    fn parse_at(data: &[u8], at: usize) -> Result<Self> {
+        let rdr = Rdr::new(data);
+        let header = Header::parse(&rdr, at)?;
+        validate_integrity(rdr.window(at, header.file_size as usize)?, &header)?;
+        // Everything a file references lies inside its container.
+        let rdr = Rdr::new(rdr.window(0, header.container_size as usize)?);
+
+        let strings = read_table(
+            &rdr,
+            header.string_ids_off,
+            header.string_ids_size,
+            4,
+            |o| read_string_data(&rdr, rdr.u32_at(o)? as usize),
+        )?;
+        let types = read_table(&rdr, header.type_ids_off, header.type_ids_size, 4, |o| {
+            let idx = rdr.u32_at(o)? as usize;
+            check(idx, strings.len())?;
+            Ok(strings[idx].clone())
+        })?;
+        let protos = read_table(&rdr, header.proto_ids_off, header.proto_ids_size, 12, |o| {
+            let proto = ProtoId {
+                shorty_idx: rdr.u32_at(o)?,
+                return_type_idx: rdr.u32_at(o + 4)?,
+                parameters: read_type_list(&rdr, rdr.u32_at(o + 8)?, types.len())?,
+            };
+            check(proto.shorty_idx as usize, strings.len())?;
+            check(proto.return_type_idx as usize, types.len())?;
+            Ok(proto)
+        })?;
+        let fields = read_table(&rdr, header.field_ids_off, header.field_ids_size, 8, |o| {
+            let id = FieldId {
+                class_idx: rdr.u16_at(o)?,
+                type_idx: rdr.u16_at(o + 2)?,
+                name_idx: rdr.u32_at(o + 4)?,
+            };
+            check(id.class_idx as usize, types.len())?;
+            check(id.type_idx as usize, types.len())?;
+            check(id.name_idx as usize, strings.len())?;
+            Ok(id)
+        })?;
+        let methods = read_table(
+            &rdr,
+            header.method_ids_off,
+            header.method_ids_size,
+            8,
+            |o| {
+                let id = MethodId {
+                    class_idx: rdr.u16_at(o)?,
+                    proto_idx: rdr.u16_at(o + 2)?,
+                    name_idx: rdr.u32_at(o + 4)?,
+                };
+                check(id.class_idx as usize, types.len())?;
+                check(id.proto_idx as usize, protos.len())?;
+                check(id.name_idx as usize, strings.len())?;
+                Ok(id)
+            },
+        )?;
+
+        let mut class_data = Vec::new();
+        let classes = read_table(
+            &rdr,
+            header.class_defs_off,
+            header.class_defs_size,
+            32,
+            |o| {
+                let def = ClassDef {
+                    class_idx: rdr.u32_at(o)?,
+                    access_flags: rdr.u32_at(o + 4)?,
+                    superclass_idx: rdr.u32_at(o + 8)?,
+                    interfaces: read_type_list(&rdr, rdr.u32_at(o + 12)?, types.len())?,
+                    source_file_idx: rdr.u32_at(o + 16)?,
+                    static_values: read_static_values(&rdr, rdr.u32_at(o + 28)?)?,
+                };
+                check(def.class_idx as usize, types.len())?;
+                if def.superclass_idx != NO_INDEX {
+                    check(def.superclass_idx as usize, types.len())?;
+                }
+                class_data.push(match rdr.u32_at(o + 24)? {
+                    0 => ClassData::default(),
+                    off => read_class_data(
+                        &rdr,
+                        off as usize,
+                        fields.len(),
+                        methods.len(),
+                        types.len(),
+                    )?,
+                });
+                Ok(def)
+            },
+        )?;
 
         Ok(DexFile {
             header,
@@ -643,779 +717,289 @@ impl<'a> DexFile<'a> {
             methods,
             classes,
             class_data,
-            _source: data,
         })
     }
 
     /// Resolve a string ID by index, bounds-checked.
     pub fn string_at(&self, idx: usize) -> Result<&str> {
-        self.strings
-            .get(idx)
-            .map(String::as_str)
-            .ok_or(RospError::OutOfBounds {
-                offset: idx,
-                len: self.strings.len(),
-            })
+        check(idx, self.strings.len())?;
+        Ok(&self.strings[idx])
     }
 
     /// Resolve a type ID (descriptor string) by index, bounds-checked.
     pub fn type_at(&self, idx: usize) -> Result<&str> {
-        self.types
-            .get(idx)
-            .map(String::as_str)
-            .ok_or(RospError::OutOfBounds {
-                offset: idx,
-                len: self.types.len(),
-            })
+        check(idx, self.types.len())?;
+        Ok(&self.types[idx])
     }
 
     /// Resolve a method ID's name, bounds-checked.
     pub fn method_name(&self, idx: usize) -> Result<&str> {
-        let method = self.methods.get(idx).ok_or(RospError::OutOfBounds {
-            offset: idx,
-            len: self.methods.len(),
-        })?;
-        self.string_at(method.name_idx as usize)
+        check(idx, self.methods.len())?;
+        self.string_at(self.methods[idx].name_idx as usize)
+    }
+
+    /// Resolve a field ID's name, bounds-checked.
+    pub fn field_name(&self, idx: usize) -> Result<&str> {
+        check(idx, self.fields.len())?;
+        self.string_at(self.fields[idx].name_idx as usize)
     }
 }
 
-impl<'a> DexArchive<'a> {
+impl DexArchive {
     /// Parse a DEX file or 041 container from `data`. Zero panics on any input.
-    pub fn parse(data: &'a [u8]) -> Result<Self> {
-        if data.len() < 8 {
-            return Err(RospError::Truncated {
-                expected: 8,
-                found: data.len(),
-            });
+    pub fn parse(data: &[u8]) -> Result<Self> {
+        let first = DexFile::parse_at(data, 0)?;
+        // Before 041, `container_size` equals `file_size` and the loop ends here.
+        let end = first.header.container_size;
+        // `file_size` is at least the header size, so this always advances.
+        let mut next = first.header.file_size;
+        let mut files = Vec::from([first]);
+        while next < end {
+            let file = DexFile::parse_at(data, next as usize)?;
+            next = next.checked_add(file.header.file_size).ok_or(OVERFLOW)?;
+            files.push(file);
         }
-        let magic: [u8; 8] = data[0..8].try_into().unwrap();
+        Ok(DexArchive { files })
+    }
+}
 
-        if magic == *DEX_MAGIC_041 {
-            if data.len() < HEADER_SIZE_V041 {
-                return Err(RospError::Truncated {
-                    expected: HEADER_SIZE_V041,
-                    found: data.len(),
-                });
-            }
-            let rdr = Rdr::new(data);
-            let container_header = ContainerHeader {
-                magic,
-                checksum: rdr.u32_at(OFF_CHECKSUM)?,
-                signature: {
-                    let b = rdr.window(OFF_SIGNATURE, 20)?;
-                    b.try_into().unwrap()
-                },
-                file_size: rdr.u32_at(OFF_FILE_SIZE)?,
-                header_size: rdr.u32_at(OFF_HEADER_SIZE)?,
-                endian_tag: rdr.u32_at(OFF_ENDIAN_TAG)?,
-                link_size: rdr.u32_at(OFF_LINK_SIZE)?,
-                link_off: rdr.u32_at(OFF_LINK_OFF)?,
-                map_off: rdr.u32_at(OFF_MAP_OFF)?,
-                string_ids_size: rdr.u32_at(OFF_STRING_IDS_SIZE)?,
-                string_ids_off: rdr.u32_at(OFF_STRING_IDS_OFF)?,
-                type_ids_size: rdr.u32_at(OFF_TYPE_IDS_SIZE)?,
-                type_ids_off: rdr.u32_at(OFF_TYPE_IDS_OFF)?,
-                proto_ids_size: rdr.u32_at(OFF_PROTO_IDS_SIZE)?,
-                proto_ids_off: rdr.u32_at(OFF_PROTO_IDS_OFF)?,
-                field_ids_size: rdr.u32_at(OFF_FIELD_IDS_SIZE)?,
-                field_ids_off: rdr.u32_at(OFF_FIELD_IDS_OFF)?,
-                method_ids_size: rdr.u32_at(OFF_METHOD_IDS_SIZE)?,
-                method_ids_off: rdr.u32_at(OFF_METHOD_IDS_OFF)?,
-                class_defs_size: rdr.u32_at(OFF_CLASS_DEFS_SIZE)?,
-                class_defs_off: rdr.u32_at(OFF_CLASS_DEFS_OFF)?,
-                data_size: rdr.u32_at(OFF_DATA_SIZE)?,
-                data_off: rdr.u32_at(OFF_DATA_OFF)?,
-                container_size: rdr.u32_at(OFF_CONTAINER_SIZE)?,
-                header_offset: rdr.u32_at(OFF_HEADER_OFFSET)?,
-            };
+/// Read `count` fixed-size records. The whole table is bounds-checked before
+/// anything is allocated, so a forged count cannot exhaust memory.
+fn read_table<T>(
+    rdr: &Rdr,
+    off: u32,
+    count: u32,
+    stride: usize,
+    mut read: impl FnMut(usize) -> Result<T>,
+) -> Result<Vec<T>> {
+    let bytes = (count as usize).checked_mul(stride).ok_or(OVERFLOW)?;
+    rdr.window(off as usize, bytes)?;
+    (0..count as usize)
+        .map(|i| read(off as usize + i * stride))
+        .collect()
+}
 
-            if container_header.container_size as usize > data.len() {
-                return Err(RospError::Truncated {
-                    expected: container_header.container_size as usize,
-                    found: data.len(),
-                });
-            }
-            if container_header.header_offset as usize >= data.len() {
-                return Err(RospError::OutOfBounds {
-                    offset: container_header.header_offset as usize,
-                    len: data.len(),
-                });
-            }
+/// string_data_item: uleb128 UTF-16 length, MUTF-8 bytes, NUL.
+fn read_string_data(rdr: &Rdr, off: usize) -> Result<String> {
+    let (units, n) = rdr.uleb128_at(off)?;
+    let start = off + n;
+    let rest = rdr.window(start, rdr.buf.len().saturating_sub(start))?;
+    let end = rest
+        .iter()
+        .position(|&b| b == 0)
+        .ok_or(invalid("string_data", "missing terminator"))?;
+    decode_mutf8(&rest[..end], units as usize)
+}
 
-            let mut dex_files = Vec::new();
-            let mut off = container_header.header_offset as usize;
-            while off + 8 <= data.len() {
-                let inner_magic: [u8; 8] = data[off..off + 8].try_into().unwrap();
-                if inner_magic != *DEX_MAGIC_038
-                    && inner_magic != *DEX_MAGIC_039
-                    && inner_magic != *DEX_MAGIC_035
-                    && inner_magic != *DEX_MAGIC_037
-                    && inner_magic != *DEX_MAGIC_040
-                {
-                    break;
-                }
-                let inner = DexFile::parse_single(&data[off..])?;
-                let inner_size = inner.header.file_size as usize;
-                dex_files.push(inner);
-                if inner_size == 0 || off + inner_size > data.len() {
-                    break;
-                }
-                off += inner_size;
-            }
+/// type_list: `u32` size followed by `u16` type indices. Offset 0 is empty.
+fn read_type_list(rdr: &Rdr, off: u32, types: usize) -> Result<Vec<u16>> {
+    if off == 0 {
+        return Ok(Vec::new());
+    }
+    let count = rdr.u32_at(off as usize)?;
+    read_table(rdr, off.checked_add(4).ok_or(OVERFLOW)?, count, 2, |o| {
+        let idx = rdr.u16_at(o)?;
+        check(idx as usize, types)?;
+        Ok(idx)
+    })
+}
 
-            Ok(DexArchive::Container(DexContainer {
-                container_header,
-                dex_files,
-                _source: data,
-            }))
-        } else if magic == *DEX_MAGIC_038
-            || magic == *DEX_MAGIC_039
-            || magic == *DEX_MAGIC_035
-            || magic == *DEX_MAGIC_037
-            || magic == *DEX_MAGIC_040
-        {
-            let single = DexFile::parse_single(data)?;
-            Ok(DexArchive::Single(single))
+fn read_static_values(rdr: &Rdr, off: u32) -> Result<Vec<EncodedValue>> {
+    if off == 0 {
+        return Ok(Vec::new());
+    }
+    let mut seq = Seq::new(rdr, off as usize);
+    let count = seq.count()?;
+    (0..count).map(|_| read_value(&mut seq, 0)).collect()
+}
+
+fn read_value(seq: &mut Seq, depth: u8) -> Result<EncodedValue> {
+    if depth > 16 {
+        return Err(invalid("encoded_value", "nested too deeply"));
+    }
+    let tag = seq.bytes(1)?[0];
+    let (kind, arg) = (tag & 0x1F, (tag >> 5) as usize);
+    // Integers are stored in the fewest bytes, little-endian.
+    let mut raw = |signed: bool| -> Result<u64> {
+        let b = seq.bytes(arg + 1)?;
+        let fill = if signed && b[arg] & 0x80 != 0 {
+            0xFF
         } else {
-            Err(RospError::BadMagic {
-                expected: "dex\\n035\\0 | 037\\0 | 038\\0 | 039\\0 | 040\\0 | 041\\0",
-                found: magic.to_vec(),
+            0
+        };
+        let mut full = [fill; 8];
+        full[..=arg].copy_from_slice(b);
+        Ok(u64::from_le_bytes(full))
+    };
+    // Floats are zero-extended to the right instead.
+    let right = |v: u64, width: usize| v << (8 * width.saturating_sub(arg + 1));
+    Ok(match kind {
+        0x00 => EncodedValue::Byte(raw(true)? as i8),
+        0x02 => EncodedValue::Short(raw(true)? as i16),
+        0x03 => EncodedValue::Char(raw(false)? as u16),
+        0x04 => EncodedValue::Int(raw(true)? as i32),
+        0x06 => EncodedValue::Long(raw(true)? as i64),
+        0x10 => EncodedValue::Float(f32::from_bits(right(raw(false)?, 4) as u32)),
+        0x11 => EncodedValue::Double(f64::from_bits(right(raw(false)?, 8))),
+        0x17 => EncodedValue::String(raw(false)? as u32),
+        0x18 => EncodedValue::Type(raw(false)? as u32),
+        0x15 | 0x16 | 0x19 | 0x1A | 0x1B => {
+            raw(false)?;
+            EncodedValue::Other(kind)
+        }
+        0x1C => {
+            for _ in 0..seq.count()? {
+                read_value(seq, depth + 1)?;
+            }
+            EncodedValue::Other(kind)
+        }
+        0x1D => {
+            seq.uleb128()?;
+            for _ in 0..seq.count()? {
+                seq.uleb128()?;
+                read_value(seq, depth + 1)?;
+            }
+            EncodedValue::Other(kind)
+        }
+        0x1E => EncodedValue::Null,
+        0x1F => EncodedValue::Boolean(arg != 0),
+        _ => return Err(invalid("encoded_value", "unknown kind")),
+    })
+}
+
+fn read_class_data(
+    rdr: &Rdr,
+    off: usize,
+    fields: usize,
+    methods: usize,
+    types: usize,
+) -> Result<ClassData> {
+    let mut seq = Seq::new(rdr, off);
+    let sizes = [seq.count()?, seq.count()?, seq.count()?, seq.count()?];
+
+    // Each of the four lists restarts its index deltas from zero.
+    fn read_fields(seq: &mut Seq, count: usize, limit: usize) -> Result<Vec<EncodedField>> {
+        let mut idx = 0u32;
+        (0..count)
+            .map(|_| {
+                idx = idx.checked_add(seq.uleb128()?).ok_or(OVERFLOW)?;
+                check(idx as usize, limit)?;
+                Ok(EncodedField {
+                    field_idx: idx,
+                    access_flags: seq.uleb128()?,
+                })
             })
-        }
+            .collect()
     }
+    let read_methods = |seq: &mut Seq, count: usize| -> Result<Vec<EncodedMethod>> {
+        let mut idx = 0u32;
+        (0..count)
+            .map(|_| {
+                idx = idx.checked_add(seq.uleb128()?).ok_or(OVERFLOW)?;
+                check(idx as usize, methods)?;
+                Ok(EncodedMethod {
+                    method_idx: idx,
+                    access_flags: seq.uleb128()?,
+                    code: match seq.uleb128()? {
+                        0 => None,
+                        code => Some(read_code(rdr, code as usize, types)?),
+                    },
+                })
+            })
+            .collect()
+    };
+
+    Ok(ClassData {
+        static_fields: read_fields(&mut seq, sizes[0], fields)?,
+        instance_fields: read_fields(&mut seq, sizes[1], fields)?,
+        direct_methods: read_methods(&mut seq, sizes[2])?,
+        virtual_methods: read_methods(&mut seq, sizes[3])?,
+    })
 }
 
-fn read_strings(rdr: &Rdr, header: &Header) -> Result<Vec<String>> {
-    let mut out = Vec::with_capacity(header.string_ids_size as usize);
-    let mut running_off = header.string_ids_off;
-    for _ in 0..header.string_ids_size {
-        let data_off = rdr.u32_at(running_off as usize)? as usize;
-        running_off = running_off.checked_add(4).ok_or(RospError::Invalid {
-            field: "string_ids_off",
-            reason: "arithmetic overflow",
-        })?;
-        out.push(read_string_data(rdr, data_off)?);
-    }
-    Ok(out)
-}
-
-/// Read one string_data_item: uleb128 utf16_size followed by MUTF-8 bytes.
-fn read_string_data(rdr: &Rdr, mut off: usize) -> Result<String> {
-    let (utf16_units, n) = rdr.uleb128_at(off)?;
-    off += n;
-    // MUTF-8 byte length is variable; read the remaining bytes in this
-    // section by scanning until we have consumed `utf16_units` units.
-    // We read the whole rest of the buffer and let decode_mutf8 stop early.
-    let remaining = rdr.window(off, rdr.buf.len() - off)?;
-    let s = decode_mutf8(remaining, utf16_units as usize)?;
-    Ok(s)
-}
-
-fn read_types(rdr: &Rdr, header: &Header, strings: &[String]) -> Result<Vec<String>> {
-    let mut out = Vec::with_capacity(header.type_ids_size as usize);
-    let mut running_off = header.type_ids_off;
-    for _ in 0..header.type_ids_size {
-        let string_idx = rdr.u32_at(running_off as usize)? as usize;
-        running_off = running_off.checked_add(4).ok_or(RospError::Invalid {
-            field: "type_ids_off",
-            reason: "arithmetic overflow",
-        })?;
-        out.push(
-            strings
-                .get(string_idx)
-                .cloned()
-                .ok_or(RospError::OutOfBounds {
-                    offset: string_idx,
-                    len: strings.len(),
-                })?,
-        );
-    }
-    Ok(out)
-}
-
-fn read_protos(
-    rdr: &Rdr,
-    header: &Header,
-    strings: &[String],
-    types: &[String],
-) -> Result<Vec<ProtoId>> {
-    let mut out = Vec::with_capacity(header.proto_ids_size as usize);
-    let mut running_off = header.proto_ids_off;
-    for _ in 0..header.proto_ids_size {
-        let base = running_off as usize;
-        let shorty_idx = rdr.u32_at(base)?;
-        let return_type_idx = rdr.u32_at(base + 4)?;
-        let parameters_off = rdr.u32_at(base + 8)?;
-        running_off = running_off.checked_add(12).ok_or(RospError::Invalid {
-            field: "proto_ids_off",
-            reason: "arithmetic overflow",
-        })?;
-        let _shorty = strings
-            .get(shorty_idx as usize)
-            .cloned()
-            .ok_or(RospError::OutOfBounds {
-                offset: shorty_idx as usize,
-                len: strings.len(),
-            })?;
-        let _return_type =
-            types
-                .get(return_type_idx as usize)
-                .cloned()
-                .ok_or(RospError::OutOfBounds {
-                    offset: return_type_idx as usize,
-                    len: types.len(),
-                })?;
-        let _parameters = if parameters_off == 0 {
-            Vec::new()
-        } else {
-            read_type_list(rdr, parameters_off as usize, types)?
-        };
-        let _ = (_shorty, _return_type, _parameters);
-        out.push(ProtoId {
-            shorty_idx,
-            return_type_idx,
-            parameters_off,
-        });
-    }
-    Ok(out)
-}
-
-fn read_type_list(rdr: &Rdr, off: usize, types: &[String]) -> Result<Vec<String>> {
-    let mut seq = Seq::new(rdr, off);
-    let count = seq.uleb128()? as usize;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        let idx = seq.uleb128()? as usize;
-        out.push(types.get(idx).cloned().ok_or(RospError::OutOfBounds {
-            offset: idx,
-            len: types.len(),
-        })?);
-    }
-    Ok(out)
-}
-
-fn read_fields(rdr: &Rdr, header: &Header) -> Result<Vec<FieldId>> {
-    let mut out = Vec::with_capacity(header.field_ids_size as usize);
-    let mut running_off = header.field_ids_off;
-    for _ in 0..header.field_ids_size {
-        let base = running_off as usize;
-        let class_idx = rdr.u16_at(base)?;
-        let type_idx = rdr.u16_at(base + 2)?;
-        running_off = running_off.checked_add(4).ok_or(RospError::Invalid {
-            field: "field_ids_off",
-            reason: "arithmetic overflow",
-        })?;
-        out.push(FieldId {
-            class_idx,
-            type_idx,
-        });
-    }
-    Ok(out)
-}
-
-fn read_methods(rdr: &Rdr, header: &Header) -> Result<Vec<MethodId>> {
-    let mut out = Vec::with_capacity(header.method_ids_size as usize);
-    let mut running_off = header.method_ids_off;
-    for _ in 0..header.method_ids_size {
-        let base = running_off as usize;
-        let class_idx = rdr.u16_at(base)?;
-        let proto_idx = rdr.u16_at(base + 2)?;
-        let name_idx = rdr.u16_at(base + 4)?;
-        running_off = running_off.checked_add(6).ok_or(RospError::Invalid {
-            field: "method_ids_off",
-            reason: "arithmetic overflow",
-        })?;
-        out.push(MethodId {
-            class_idx,
-            proto_idx,
-            name_idx,
-        });
-    }
-    Ok(out)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn read_classes(
-    rdr: &Rdr,
-    header: &Header,
-    strings: &[String],
-    types: &[String],
-    protos: &[ProtoId],
-    fields: &[FieldId],
-    methods: &[MethodId],
-) -> Result<(Vec<ClassDef>, Vec<ClassData>)> {
-    let mut classes = Vec::with_capacity(header.class_defs_size as usize);
-    let mut class_data = Vec::with_capacity(header.class_defs_size as usize);
-    let mut running_off = header.class_defs_off;
-    for _ in 0..header.class_defs_size {
-        let base = running_off as usize;
-        let class_idx = rdr.u32_at(base)?;
-        let access_flags = rdr.u32_at(base + 4)?;
-        let superclass_idx = rdr.u32_at(base + 8)?;
-        let _interfaces_off = rdr.u32_at(base + 12)?;
-        let _source_file_idx = rdr.u32_at(base + 16)?;
-        let _annotations_off = rdr.u32_at(base + 20)?;
-        let class_data_off = rdr.u32_at(base + 24)?;
-        let _static_values_off = rdr.u32_at(base + 28)?;
-        running_off = running_off.checked_add(32).ok_or(RospError::Invalid {
-            field: "class_defs_off",
-            reason: "arithmetic overflow",
-        })?;
-        let _ = (strings, types, protos, fields, methods);
-        let data = if class_data_off == 0 {
-            ClassData {
-                fields: Vec::new(),
-                methods: Vec::new(),
-            }
-        } else {
-            read_class_data(rdr, class_data_off as usize)?
-        };
-        classes.push(ClassDef {
-            class_idx,
-            access_flags,
-            superclass_idx,
-            interfaces_off: 0,
-            source_file_idx: 0,
-            annotations_off: 0,
-            class_data_off,
-            static_values_off: 0,
-        });
-        class_data.push(data);
-    }
-    Ok((classes, class_data))
-}
-
-fn read_class_data(rdr: &Rdr, off: usize) -> Result<ClassData> {
-    let mut seq = Seq::new(rdr, off);
-    let static_fields_size = seq.uleb128()? as usize;
-    let instance_fields_size = seq.uleb128()? as usize;
-    let direct_methods_size = seq.uleb128()? as usize;
-    let virtual_methods_size = seq.uleb128()? as usize;
-
-    let mut field_running: u32 = 0;
-    let mut fields = Vec::with_capacity(static_fields_size + instance_fields_size);
-    for _ in 0..static_fields_size + instance_fields_size {
-        let diff = seq.uleb128()?;
-        let access_flags = seq.uleb128()?;
-        field_running = field_running.checked_add(diff).ok_or(RospError::Invalid {
-            field: "field_idx diff",
-            reason: "arithmetic overflow",
-        })?;
-        fields.push(EncodedField {
-            field_idx: field_running,
-            access_flags,
-        });
-    }
-
-    let mut method_running: u32 = 0;
-    let mut methods = Vec::with_capacity(direct_methods_size + virtual_methods_size);
-    for _ in 0..direct_methods_size + virtual_methods_size {
-        let diff = seq.uleb128()?;
-        let access_flags = seq.uleb128()?;
-        let code_off = seq.uleb128()?;
-        method_running = method_running.checked_add(diff).ok_or(RospError::Invalid {
-            field: "method_idx diff",
-            reason: "arithmetic overflow",
-        })?;
-        let code = if code_off == 0 {
-            None
-        } else {
-            Some(read_code(rdr, code_off as usize)?)
-        };
-        methods.push(EncodedMethod {
-            method_idx: method_running,
-            access_flags,
-            code,
-        });
-    }
-
-    Ok(ClassData { fields, methods })
-}
-
-/// Parse a complete code_item, including 4-byte alignment padding, tries, and
-/// encoded_catch_handler_list.
-fn read_code(rdr: &Rdr, off: usize) -> Result<Code> {
+fn read_code(rdr: &Rdr, off: usize, types: usize) -> Result<Code> {
     let mut seq = Seq::new(rdr, off);
     let registers_size = seq.u16()?;
     let ins_size = seq.u16()?;
     let outs_size = seq.u16()?;
     let tries_size = seq.u16()?;
     let debug_info_off = seq.u32()?;
-    let insns_size = seq.u32()?;
-
-    let insn_bytes = (insns_size as usize)
-        .checked_mul(2)
-        .ok_or(RospError::Invalid {
-            field: "insns_size",
-            reason: "arithmetic overflow",
-        })?;
+    let insns_size = seq.u32()? as usize;
+    if ins_size > registers_size {
+        return Err(invalid("ins_size", "exceeds registers_size"));
+    }
     let insns: Vec<u16> = seq
-        .bytes(insn_bytes)?
-        .chunks(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .bytes(insns_size.checked_mul(2).ok_or(OVERFLOW)?)?
+        .as_chunks()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c))
         .collect();
 
-    // 4-byte alignment padding after insns when tries_size > 0 and
-    // insns_size is odd.
-    if tries_size > 0 && (insns_size as usize) % 2 == 1 {
-        seq.u16()?; // padding
-    }
-
     let mut tries = Vec::new();
-    let mut catch_handlers = Vec::new();
-    let mut catch_all_addr = 0u32;
-
     if tries_size > 0 {
-        let _try_bytes = (tries_size as usize)
-            .checked_mul(8)
-            .ok_or(RospError::Invalid {
-                field: "tries_size",
-                reason: "arithmetic overflow",
-            })?;
+        if insns_size % 2 == 1 {
+            seq.u16()?; // align try_items to 4 bytes
+        }
+        let handlers = seq.pos + tries_size as usize * 8;
         for _ in 0..tries_size {
             let start_addr = seq.u32()?;
             let insn_count = seq.u16()?;
-            let handler_off = seq.u16()?;
+            let handler_off = seq.u16()? as usize;
+            if start_addr as usize + insn_count as usize > insns_size {
+                return Err(invalid("try_item", "covers code past the end"));
+            }
+            let (catches, catch_all) =
+                read_handler(rdr, handlers + handler_off, types, insns_size)?;
             tries.push(TryItem {
                 start_addr,
                 insn_count,
-                handler_off,
+                catches,
+                catch_all,
             });
         }
-
-        let handler_count = seq.uleb128()?;
-        for _ in 0..handler_count {
-            let type_idx_diff = seq.uleb128()?;
-            let address = seq.uleb128()?;
-            let abs_type_idx = catch_handlers
-                .last()
-                .map(|h: &CatchHandler| h.type_idx)
-                .unwrap_or(0)
-                .wrapping_add(type_idx_diff);
-            catch_handlers.push(CatchHandler {
-                type_idx: abs_type_idx,
-                address,
-            });
-        }
-
-        catch_all_addr = seq.uleb128()?;
     }
 
     Ok(Code {
         registers_size,
         ins_size,
         outs_size,
-        tries_size,
         debug_info_off,
-        insns_size,
         insns,
         tries,
-        catch_handlers,
-        catch_all_addr,
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn empty_dex() -> Vec<u8> {
-        let mut buf = vec![0u8; HEADER_SIZE_V3X];
-        buf[0..8].copy_from_slice(DEX_MAGIC_038);
-        buf[OFF_FILE_SIZE..OFF_FILE_SIZE + 4]
-            .copy_from_slice(&(HEADER_SIZE_V3X as u32).to_le_bytes());
-        buf[OFF_HEADER_SIZE..OFF_HEADER_SIZE + 4]
-            .copy_from_slice(&(HEADER_SIZE_V3X as u32).to_le_bytes());
-        buf[OFF_ENDIAN_TAG..OFF_ENDIAN_TAG + 4].copy_from_slice(&0x12345678u32.to_le_bytes());
-        let sig = sha1_signature(&buf, HEADER_SIZE_V3X).unwrap();
-        buf[OFF_SIGNATURE..OFF_SIGNATURE + 20].copy_from_slice(&sig);
-        let checksum = adler32(&buf[0x0C..HEADER_SIZE_V3X]);
-        buf[OFF_CHECKSUM..OFF_CHECKSUM + 4].copy_from_slice(&checksum.to_le_bytes());
-        buf
-    }
-
-    #[test]
-    fn parses_empty_dex() {
-        let buf = empty_dex();
-        match DexArchive::parse(&buf) {
-            Ok(DexArchive::Single(dex)) => {
-                assert_eq!(dex.strings.len(), 0);
-                assert_eq!(dex.types.len(), 0);
-                assert_eq!(dex.classes.len(), 0);
-                assert_eq!(dex.header.file_size, HEADER_SIZE_V3X as u32);
-            }
-            Ok(DexArchive::Container(c)) => panic!(
-                "expected single DEX, got container with {} sections",
-                c.dex_files.len()
-            ),
-            Err(e) => panic!("parse error: {e:?}"),
-        }
-    }
-
-    #[test]
-    fn rejects_bad_magic() {
-        let mut buf = empty_dex();
-        buf[0] = b'X';
-        let err = DexArchive::parse(&buf).unwrap_err();
-        matches!(err, RospError::BadMagic { .. });
-    }
-
-    #[test]
-    fn rejects_truncated_header() {
-        let buf = empty_dex();
-        let err = DexArchive::parse(&buf[..0x40]).unwrap_err();
-        matches!(err, RospError::Truncated { .. });
-    }
-
-    #[test]
-    fn rejects_bad_endian_tag() {
-        let mut buf = empty_dex();
-        buf[OFF_ENDIAN_TAG..OFF_ENDIAN_TAG + 4].copy_from_slice(&0xEDFE_EDFEu32.to_le_bytes());
-        let err = DexArchive::parse(&buf).unwrap_err();
-        matches!(err, RospError::Invalid { .. });
-    }
-
-    #[test]
-    fn uleb128_round_trip() {
-        let cases: &[(u32, &[u8])] = &[
-            (0, &[0x00]),
-            (127, &[0x7F]),
-            (128, &[0x80, 0x01]),
-            (300, &[0xAC, 0x02]),
-            (16_383, &[0xFF, 0x7F]),
-            (16_384, &[0x80, 0x80, 0x01]),
-            (0xFFFF_FFFF, &[0xFF, 0xFF, 0xFF, 0xFF, 0x0F]),
-        ];
-        for (value, encoding) in cases {
-            let rdr = Rdr::new(encoding);
-            let (got, n) = rdr.uleb128_at(0).unwrap();
-            assert_eq!(got, *value, "uleb128 value for {encoding:?}");
-            assert_eq!(n, encoding.len());
-        }
-    }
-
-    #[test]
-    fn sleb128_round_trip() {
-        let cases: &[(i32, &[u8])] = &[
-            (0, &[0x00]),
-            (1, &[0x01]),
-            (-1, &[0x7F]),
-            (127, &[0xFF, 0x00]),
-            (128, &[0x80, 0x01]),
-            (-128, &[0x80, 0x7F]),
-            (-256, &[0x80, 0x7E]),
-            (-32768, &[0x80, 0x80, 0x7E]),
-            (32767, &[0xFF, 0xFF, 0x01]),
-        ];
-        for (value, encoding) in cases {
-            let rdr = Rdr::new(encoding);
-            let (got, n) = rdr.sleb128_at(0).unwrap();
-            assert_eq!(got, *value, "sleb128 value for {encoding:?}");
-            assert_eq!(n, encoding.len());
-        }
-    }
-}
-
-#[test]
-fn mutf8_ascii() {
-    // "ab" as MUTF-8: 0x61 0x62 (2 utf16 units)
-    let bytes = [0x61, 0x62];
-    let s = decode_mutf8(&bytes, 2).unwrap();
-    assert_eq!(s, "ab");
-}
-
-#[test]
-fn mutf8_embedded_nul() {
-    // U+0000 encoded as 0xC0 0x80 (1 utf16 unit)
-    let bytes = [0xC0, 0x80];
-    let s = decode_mutf8(&bytes, 1).unwrap();
-    assert_eq!(s, "\0");
-}
-
-#[test]
-fn mutf8_supplementary_emoji() {
-    // 🦀 = U+1F980. CESU-8 surrogate pair:
-    // high surrogate 0xD83E -> ED A0 BE, low surrogate 0xDD80 -> ED B6 80
-    let bytes = [0xED, 0xA0, 0xBE, 0xED, 0xB6, 0x80];
-    let s = decode_mutf8(&bytes, 2).unwrap();
-    assert_eq!(s, "🦀");
-}
-
-#[test]
-fn mutf8_rejects_bare_nul() {
-    // Bare NUL byte 0x00 is invalid in MUTF-8
-    let bytes = [0x00];
-    let err = decode_mutf8(&bytes, 1).unwrap_err();
-    matches!(err, RospError::Invalid { .. });
-}
-
-#[test]
-fn mutf8_rejects_truncated() {
-    // Incomplete 2-byte sequence: 0xC0 without continuation
-    let bytes = [0xC0];
-    let err = decode_mutf8(&bytes, 1).unwrap_err();
-    matches!(err, RospError::Truncated { .. });
-}
-
-#[test]
-fn mutf8_rejects_utf8_four_byte() {
-    // Direct 4-byte UTF-8 for U+1F980 is NOT valid MUTF-8
-    let bytes = [0xF0, 0x9F, 0xA6, 0x80];
-    let err = decode_mutf8(&bytes, 2).unwrap_err();
-    matches!(err, RospError::Invalid { .. });
+/// encoded_catch_handler: sleb128 size, typed pairs, and a catch-all address
+/// when the size is not positive.
+fn read_handler(
+    rdr: &Rdr,
+    off: usize,
+    types: usize,
+    insns: usize,
+) -> Result<(Vec<CatchHandler>, Option<u32>)> {
+    let (size, n) = rdr.sleb128_at(off)?;
+    let mut seq = Seq::new(rdr, off + n);
+    let catches = (0..size.unsigned_abs())
+        .map(|_| {
+            let handler = CatchHandler {
+                type_idx: seq.uleb128()?,
+                address: seq.uleb128()?,
+            };
+            check(handler.type_idx as usize, types)?;
+            check(handler.address as usize, insns)?;
+            Ok(handler)
+        })
+        .collect::<Result<_>>()?;
+    let catch_all = if size <= 0 {
+        let address = seq.uleb128()?;
+        check(address as usize, insns)?;
+        Some(address)
+    } else {
+        None
+    };
+    Ok((catches, catch_all))
 }
 
 #[cfg(test)]
-mod tests2 {
-    use super::*;
-
-    /// Builds a minimal DEX with one string "ab", one type "ab", one proto,
-    /// one field, one method, and one class whose virtual method carries a
-    /// one-instruction code item (nop).
-    fn build_sample_dex() -> Vec<u8> {
-        let mut buf = vec![0u8; HEADER_SIZE_V3X];
-        buf[0..8].copy_from_slice(DEX_MAGIC_038);
-        buf[OFF_ENDIAN_TAG..OFF_ENDIAN_TAG + 4].copy_from_slice(&0x12345678u32.to_le_bytes());
-
-        buf.resize(207, 0);
-
-        fn put32(buf: &mut [u8], off: usize, v: u32) {
-            buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
-        }
-
-        fn put_uleb128(buf: &mut [u8], mut off: usize, mut v: u32) -> usize {
-            let mut n = 0;
-            loop {
-                let mut byte = (v & 0x7F) as u8;
-                v >>= 7;
-                if v != 0 {
-                    byte |= 0x80;
-                }
-                buf[off] = byte;
-                off += 1;
-                n += 1;
-                if v == 0 {
-                    break;
-                }
-            }
-            n
-        }
-
-        let string_ids_off = HEADER_SIZE_V3X;
-        let string_data_off = string_ids_off + 4;
-        let n = put_uleb128(&mut buf, string_data_off, 2);
-        buf[string_data_off + n] = 0x61; // 'a' in MUTF-8
-        buf[string_data_off + n + 1] = 0x62; // 'b' in MUTF-8
-        put32(&mut buf, string_ids_off, string_data_off as u32);
-
-        let type_ids_off = string_data_off + 7;
-        put32(&mut buf, type_ids_off, 0);
-
-        let proto_ids_off = type_ids_off + 4;
-        put32(&mut buf, proto_ids_off, 0);
-        put32(&mut buf, proto_ids_off + 4, 0);
-        put32(&mut buf, proto_ids_off + 8, 0);
-
-        let field_ids_off = proto_ids_off + 12;
-        put32(&mut buf, field_ids_off, 0);
-
-        let method_ids_off = field_ids_off + 4;
-        put32(&mut buf, method_ids_off, 0);
-        put32(&mut buf, method_ids_off + 4, 0);
-
-        let class_defs_off = method_ids_off + 6;
-        let class_data_off = class_defs_off + 32;
-        let code_off = class_data_off + 8;
-        put32(&mut buf, class_defs_off, 0);
-        put32(&mut buf, class_defs_off + 4, 0x0001);
-        put32(&mut buf, class_defs_off + 8, NO_INDEX);
-        put32(&mut buf, class_defs_off + 24, class_data_off as u32);
-
-        buf[class_data_off] = 0x00;
-        buf[class_data_off + 1] = 0x00;
-        buf[class_data_off + 2] = 0x00;
-        buf[class_data_off + 3] = 0x01;
-        buf[class_data_off + 4] = 0x00;
-        buf[class_data_off + 5] = 0x00;
-        put_uleb128(&mut buf, class_data_off + 6, code_off as u32);
-
-        buf[code_off..code_off + 2].copy_from_slice(&1u16.to_le_bytes());
-        buf[code_off + 12..code_off + 16].copy_from_slice(&1u32.to_le_bytes());
-        buf[code_off + 16..code_off + 18].copy_from_slice(&0x0001u16.to_le_bytes());
-
-        put32(&mut buf, OFF_STRING_IDS_SIZE, 1);
-        put32(&mut buf, OFF_STRING_IDS_OFF, string_ids_off as u32);
-        put32(&mut buf, OFF_TYPE_IDS_SIZE, 1);
-        put32(&mut buf, OFF_TYPE_IDS_OFF, type_ids_off as u32);
-        put32(&mut buf, OFF_PROTO_IDS_SIZE, 1);
-        put32(&mut buf, OFF_PROTO_IDS_OFF, proto_ids_off as u32);
-        put32(&mut buf, OFF_FIELD_IDS_SIZE, 1);
-        put32(&mut buf, OFF_FIELD_IDS_OFF, field_ids_off as u32);
-        put32(&mut buf, OFF_METHOD_IDS_SIZE, 1);
-        put32(&mut buf, OFF_METHOD_IDS_OFF, method_ids_off as u32);
-        put32(&mut buf, OFF_CLASS_DEFS_SIZE, 1);
-        put32(&mut buf, OFF_CLASS_DEFS_OFF, class_defs_off as u32);
-        put32(&mut buf, OFF_HEADER_SIZE, HEADER_SIZE_V3X as u32);
-        let file_size = buf.len();
-        put32(&mut buf, OFF_FILE_SIZE, file_size as u32);
-        let sig = sha1_signature(&buf, file_size).unwrap();
-        buf[OFF_SIGNATURE..OFF_SIGNATURE + 20].copy_from_slice(&sig);
-        let checksum = adler32(&buf[0x0C..file_size]);
-        put32(&mut buf, OFF_CHECKSUM, checksum);
-
-        buf
-    }
-
-    #[test]
-    fn parses_sample_dex_ids() {
-        let buf = build_sample_dex();
-        match DexArchive::parse(&buf) {
-            Ok(DexArchive::Single(dex)) => {
-                assert_eq!(dex.strings, vec!["ab".to_string()]);
-                assert_eq!(dex.types, vec!["ab".to_string()]);
-                assert_eq!(dex.classes.len(), 1);
-                assert_eq!(dex.classes[0].class_idx, 0);
-                assert_eq!(dex.classes[0].superclass_idx, NO_INDEX);
-                assert_eq!(dex.classes[0].access_flags, 0x0001);
-                assert_eq!(dex.class_data[0].methods.len(), 1);
-                let method = &dex.class_data[0].methods[0];
-                assert_eq!(method.method_idx, 0);
-                let code = method.code.as_ref().expect("method must have code");
-                assert_eq!(code.registers_size, 1);
-                assert_eq!(code.insns, vec![0x0001]);
-                assert_eq!(dex.method_name(0).unwrap(), "ab");
-            }
-            Ok(DexArchive::Container(c)) => panic!(
-                "expected single DEX, got container with {} sections",
-                c.dex_files.len()
-            ),
-            Err(e) => panic!("parse error: {e:?}"),
-        }
-    }
-
-    #[test]
-    fn out_of_bounds_id_rejected() {
-        let mut buf = empty_dex();
-        buf.resize(0x78, 0);
-        buf[OFF_TYPE_IDS_SIZE..OFF_TYPE_IDS_SIZE + 4].copy_from_slice(&1u32.to_le_bytes());
-        buf[OFF_TYPE_IDS_OFF..OFF_TYPE_IDS_OFF + 4].copy_from_slice(&0x74u32.to_le_bytes());
-        buf[0x74..0x78].copy_from_slice(&0u32.to_le_bytes());
-        let err = DexArchive::parse(&buf).unwrap_err();
-        matches!(err, RospError::OutOfBounds { .. });
-    }
-}
-
-#[cfg(test)]
-fn empty_dex() -> Vec<u8> {
-    let mut buf = vec![0u8; HEADER_SIZE_V3X];
-    buf[0..8].copy_from_slice(DEX_MAGIC_038);
-    buf[OFF_FILE_SIZE..OFF_FILE_SIZE + 4].copy_from_slice(&(HEADER_SIZE_V3X as u32).to_le_bytes());
-    buf[OFF_HEADER_SIZE..OFF_HEADER_SIZE + 4]
-        .copy_from_slice(&(HEADER_SIZE_V3X as u32).to_le_bytes());
-    buf[OFF_ENDIAN_TAG..OFF_ENDIAN_TAG + 4].copy_from_slice(&0x12345678u32.to_le_bytes());
-    let sig = sha1_signature(&buf, HEADER_SIZE_V3X).unwrap();
-    buf[OFF_SIGNATURE..OFF_SIGNATURE + 20].copy_from_slice(&sig);
-    let checksum = adler32(&buf[0x0C..HEADER_SIZE_V3X]);
-    buf[OFF_CHECKSUM..OFF_CHECKSUM + 4].copy_from_slice(&checksum.to_le_bytes());
-    buf
-}
+mod tests;

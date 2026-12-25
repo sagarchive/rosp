@@ -4,5 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8"] }
 rosp-contracts = { path = "../../contracts" }
 rosp-dex-format = { path = "../dex-format" }
+rsa = { version = "0.9", default-features = false }
+sha2 = { version = "0.10", default-features = false, features = ["force-soft", "oid"] }

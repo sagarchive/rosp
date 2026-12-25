@@ -7,3 +7,9 @@ members = [
     "tools/dex-inspect",
     "tools/apk-inspect",
 ]
+# Bare-metal targets, built separately; see docs/architecture.md.
+exclude = ["kernel", "user"]
+
+# The parsers and the interpreter are too slow to test unoptimized.
+[profile.dev]
+opt-level = 1

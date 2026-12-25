@@ -4,7 +4,12 @@
 //! shared traits, types, errors, and IPC schemas live in `crates/contracts/`
 //! and are defined before any cross-crate feature is built.
 
-use std::fmt;
+#![no_std]
+
+extern crate alloc;
+
+use alloc::{string::String, vec::Vec};
+use core::fmt;
 
 /// Universal result type used across ROSP crates.
 pub type Result<T> = core::result::Result<T, RospError>;
@@ -34,8 +39,7 @@ pub enum RospError {
         field: &'static str,
         reason: &'static str,
     },
-    /// Underlying I/O failure (message only, since `std::io::Error` is not
-    /// `Clone`/`Eq`).
+    /// Underlying I/O failure, carried as a message so the crate stays `no_std`.
     Io { source: String },
 }
 
@@ -62,15 +66,7 @@ impl fmt::Display for RospError {
     }
 }
 
-impl std::error::Error for RospError {}
-
-impl From<std::io::Error> for RospError {
-    fn from(source: std::io::Error) -> Self {
-        RospError::Io {
-            source: source.to_string(),
-        }
-    }
-}
+impl core::error::Error for RospError {}
 
 /// One network flow attributed to a UID/PID (ADR-0001: Data-Flow Transparency).
 ///
@@ -81,9 +77,9 @@ pub struct FlowEvent {
     pub uid: u32,
     pub pid: u32,
     pub protocol: FlowProtocol,
-    pub local_address: std::net::IpAddr,
+    pub local_address: core::net::IpAddr,
     pub local_port: u16,
-    pub remote_address: std::net::IpAddr,
+    pub remote_address: core::net::IpAddr,
     pub remote_port: u16,
     pub direction: FlowDirection,
     pub bytes_transferred: u64,

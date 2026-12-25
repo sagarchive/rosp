@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Hello</string>
+    <string name="greeting">Hello from an XML layout</string>
+    <string name="tap">Tap me</string>
+    <color name="accent">#1B7F5C</color>
+</resources>
