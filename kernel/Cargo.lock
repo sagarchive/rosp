@@ -471,6 +471,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosp-drivers"
+version = "0.1.0"
+
+[[package]]
 name = "rosp-kcore"
 version = "0.1.0"
 
@@ -482,6 +486,7 @@ dependencies = [
  "linked_list_allocator",
  "rosp-abi",
  "rosp-apk-format",
+ "rosp-drivers",
  "rosp-kcore",
  "smoltcp",
 ]

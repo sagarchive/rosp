@@ -1,0 +1,52 @@
+// The parts of a Helio G85 phone's hardware description that the kernel reads,
+// named and placed as makers do it. tests/boot/phone.py compiles this. To test
+// with a real one instead, set ROSP_MEDIATEK_DTB.
+/dts-v1/;
+
+/ {
+	model = "MT6768";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	chosen { };
+	memory {
+		device_type = "memory";
+		reg = <0 0x40000000 0 0x3e605000>;
+	};
+	psci {
+		compatible = "arm,psci-1.0";
+		method = "smc";
+	};
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+	};
+	interrupt-controller {
+		compatible = "arm,gic-v3";
+		#interrupt-cells = <3>;
+		interrupt-controller;
+		reg = <0 0x0c000000 0 0x40000>, <0 0x0c040000 0 0x200000>, <0 0x0c53a650 0 0x50>;
+	};
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupts = <1 13 8>, <1 14 8>, <1 11 8>, <1 10 8>;
+		clock-frequency = <13000000>;
+	};
+	toprgu@10007000 {
+		compatible = "mediatek,toprgu";
+		reg = <0 0x10007000 0 0x1000>;
+	};
+	pwrap@1000d000 {
+		compatible = "mediatek,mt6768-pwrap";
+		reg = <0 0x1000d000 0 0x1000>;
+	};
+	kp@10010000 {
+		compatible = "mediatek,kp";
+		reg = <0 0x10010000 0 0x1000>;
+	};
+	disp_ovl0@1400b000 {
+		compatible = "mediatek,disp_ovl0";
+		reg = <0 0x1400b000 0 0x1000>;
+	};
+};

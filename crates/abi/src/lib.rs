@@ -81,10 +81,14 @@ pub enum Call {
     StorePut = 30,
     /// `(key, len, buf, cap) -> length`
     StoreGet = 31,
+    /// `(buf, cap) -> length`: the end of the system log. System only.
+    LogRead = 32,
+    /// `(restart)`: turn the machine off, or restart it if not 0. System only.
+    Power = 33,
 }
 
 impl Call {
-    pub const COUNT: u64 = 32;
+    pub const COUNT: u64 = 34;
 }
 
 macro_rules! errors {
@@ -136,6 +140,11 @@ pub struct MessageInfo {
 
 /// Kernel message: a child exited. Body: `[pid: u32, code: i32]`.
 pub const EVENT_EXIT: u32 = 1;
+/// Kernel message: a button was pressed. Body: `[KEY_*: u32]`.
+pub const EVENT_KEY: u32 = 3;
+pub const KEY_VOLUME_DOWN: u32 = 0;
+pub const KEY_VOLUME_UP: u32 = 1;
+pub const KEY_POWER: u32 = 2;
 /// Kernel message: pointer input. Body: `[x: u32, y: u32, down: u32]`.
 pub const EVENT_POINTER: u32 = 2;
 
@@ -185,6 +194,10 @@ pub mod window {
     pub const FRAME: u32 = 2;
     /// Request: `[READY]`: a program without a window reports success.
     pub const READY: u32 = 3;
+    /// Request: `[TARGETS, (x, y, width, height)...]`: what can be tapped, in
+    /// window coordinates, for phones used with buttons.
+    pub const TARGETS: u32 = 4;
+    pub const MAX_TARGETS: usize = 64;
 
     /// Message to an app: `[x, y]` in window coordinates.
     pub const TAP: u32 = 1;

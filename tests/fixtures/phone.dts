@@ -27,6 +27,11 @@
 		};
 	};
 
+	buttons {
+		compatible = "test,buttons";
+		rosp,volume-up = <107 2>;
+	};
+
 	psci {
 		compatible = "arm,psci-1.0";
 		method = "smc";
@@ -73,6 +78,10 @@
 		linux,initrd-start = <0x82000000>;
 		linux,initrd-end = <0x82100000>;
 		rng-seed = [01 02 03 04];
+		bootargs = "rosp.safe quiet";
+		lk2nd,project = "lk2nd-msm8916";
+		atag,videolfb-fb_base_h = <1>;
+		atag,videolfb-fb_base_l = <0x7e605000>;
 		framebuffer@83200000 {
 			compatible = "simple-framebuffer";
 			reg = <0 0x83200000 0 0x2a3000>;

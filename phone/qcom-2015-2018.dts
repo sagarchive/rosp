@@ -51,6 +51,113 @@
 		clock-frequency = <19200000>;
 	};
 
+	// Volume up for each chip family, by the name of the lk2nd build. The other
+	// buttons are on the power chip, the same everywhere.
+	family-1 { compatible = "lk2nd-msm8916"; rosp,volume-up = <107>; };
+	family-2 { compatible = "lk2nd-msm8952"; rosp,volume-up = <91>; };
+	family-3 { compatible = "lk2nd-msm8953"; rosp,volume-up = <85>; };
+
+	// How each phone's touch screen is wired. lk2nd recognizes the phone and
+	// adds the exact panel to `compatible` of its entry, which selects it.
+	//   i2c: controller address and number, data and clock pin, pin function
+	//   touch: pairs of chip (1 Synaptics, 2 FocalTech, 3 Goodix) and address
+	//   regulators: linear regulators of the power chip to turn on
+	//   reset-pin: pin and the level that resets the chip
+	phones {
+		moto-g-2015 {
+			compatible = "motorola,osprey-panel";
+			rosp,model;
+			rosp,i2c = <0x78b6000 2 6 7 3>;
+			rosp,touch = <1 0x20>;
+			rosp,regulators = <6 16>;
+			rosp,power-pin = <114>;
+		};
+		moto-e-2015 {
+			compatible = "motorola,surnia-panel";
+			rosp,model;
+			rosp,i2c = <0x78b6000 2 6 7 3>;
+			rosp,touch = <1 0x20>;
+			rosp,regulators = <6 16>;
+		};
+		moto-g4-play {
+			compatible = "motorola,harpia-panel";
+			rosp,model;
+			rosp,i2c = <0x78b6000 2 6 7 3>;
+			rosp,touch = <1 0x20>;
+			rosp,regulators = <6 16>;
+		};
+		moto-g5-plus {
+			compatible = "motorola,potter-panel";
+			rosp,model;
+			rosp,i2c = <0x78b7000 3 10 11 2>;
+			rosp,touch = <1 0x20>;
+			rosp,regulators = <6 22>;
+		};
+		moto-g6 {
+			compatible = "motorola,ali-panel";
+			rosp,model;
+			rosp,i2c = <0x78b7000 3 10 11 2>;
+			rosp,touch = <2 0x38>;
+			rosp,regulators = <6 10>;
+			rosp,reset-pin = <64 0>;
+		};
+		redmi-4a {
+			compatible = "xiaomi,rolex-panel";
+			rosp,model;
+			rosp,i2c = <0x78b7000 3 10 11 3>;
+			rosp,touch = <2 0x38 3 0x5d>;
+			rosp,regulators = <5 10>;
+			rosp,reset-pin = <64 0>;
+		};
+		redmi-5a {
+			compatible = "xiaomi,riva-panel";
+			rosp,model;
+			rosp,i2c = <0x78b7000 3 10 11 3>;
+			rosp,touch = <2 0x38 3 0x5d>;
+			rosp,regulators = <5 10>;
+			rosp,reset-pin = <64 0>;
+		};
+		redmi-3s {
+			compatible = "xiaomi,land-panel";
+			rosp,model;
+			rosp,i2c = <0x78b7000 3 10 11 3>;
+			rosp,touch = <2 0x3e>;
+			rosp,regulators = <5 10>;
+			rosp,reset-pin = <64 0>;
+		};
+		redmi-note-4 {
+			compatible = "xiaomi,mido-panel";
+			rosp,model;
+			rosp,i2c = <0x78b7000 3 10 11 2>;
+			rosp,touch = <2 0x38>;
+			rosp,regulators = <6 10>;
+			rosp,reset-pin = <64 0>;
+		};
+		mi-a1 {
+			compatible = "xiaomi,tissot-panel";
+			rosp,model;
+			rosp,i2c = <0x78b7000 3 10 11 2>;
+			rosp,touch = <2 0x38>;
+			rosp,regulators = <6 10>;
+			rosp,reset-pin = <64 0>;
+		};
+		mi-a2-lite {
+			compatible = "xiaomi,daisy-panel";
+			rosp,model;
+			rosp,i2c = <0x78b7000 3 10 11 2>;
+			rosp,touch = <2 0x38>;
+			rosp,regulators = <6 10>;
+			rosp,reset-pin = <64 0>;
+		};
+		redmi-5-plus {
+			compatible = "xiaomi,vince-panel";
+			rosp,model;
+			rosp,i2c = <0x78b7000 3 10 11 2>;
+			rosp,touch = <1 0x20>;
+			rosp,regulators = <6 10>;
+		};
+	};
+
 	soc@0 {
 		compatible = "simple-bus";
 		#address-cells = <1>;
@@ -60,6 +167,19 @@
 		restart@4ab000 {
 			compatible = "qcom,pshold";
 			reg = <0x4ab000 4>;
+		};
+		pinctrl@1000000 {
+			compatible = "qcom,msm8916-pinctrl";
+			reg = <0x1000000 0x300000>;
+		};
+		clock-controller@1800000 {
+			compatible = "qcom,gcc-msm8916";
+			reg = <0x1800000 0x80000>;
+		};
+		spmi@200f000 {
+			compatible = "qcom,spmi-pmic-arb";
+			// Core, channels, observer.
+			reg = <0x200f000 0x1000>, <0x2400000 0x800000>, <0x2c00000 0x800000>;
 		};
 		gic: interrupt-controller@b000000 {
 			compatible = "qcom,msm-qgic2";

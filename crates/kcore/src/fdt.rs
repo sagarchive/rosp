@@ -4,7 +4,7 @@
 //! the bootloader left in `/chosen`. Addresses are translated through every
 //! bus above a device, so trees written for Linux work unchanged.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
 /// A device: its `compatible` list, registers and interrupts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -17,6 +17,8 @@ pub struct Device {
     pub clock_frequency: Option<u32>,
     /// How to call firmware, for PSCI: `smc` or `hvc`.
     pub method: Option<String>,
+    /// Properties of ROSP's own, without their `rosp,` prefix.
+    pub own: BTreeMap<String, Vec<u32>>,
 }
 
 /// A screen the bootloader already turned on (`simple-framebuffer`).
@@ -43,6 +45,13 @@ pub struct Tree {
     pub initrd: Option<(u64, u64)>,
     /// Random bytes from the bootloader.
     pub seed: Vec<u8>,
+    /// Kernel command line.
+    pub arguments: String,
+    /// Name of the lk2nd build that started the kernel, which tells the chip
+    /// family.
+    pub loader: String,
+    /// Where a MediaTek bootloader says it drew its picture.
+    pub mediatek_screen: Option<u64>,
     interrupt_cells: usize,
 }
 
@@ -143,6 +152,7 @@ impl Tree {
         }
         let mut open: Vec<Node> = Vec::new();
         let (mut start, mut end) = (None, None);
+        let mut picture = (0, 0);
         loop {
             let token = word(at)?;
             at += 4;
@@ -188,7 +198,7 @@ impl Tree {
                             node.disabled |= !matches!(string(value).as_str(), "okay" | "ok")
                         }
                         "interrupts" => node.device.interrupts = words(value).collect(),
-                        "#interrupt-cells" if node.name.starts_with("interrupt-controller@") => {
+                        "#interrupt-cells" if node.name.starts_with("interrupt-controller") => {
                             // The GIC is the only controller with this many.
                             if number() >= 3 {
                                 tree.interrupt_cells = number() as usize;
@@ -204,11 +214,30 @@ impl Tree {
                         "linux,initrd-start" if chosen => start = Some(number()),
                         "linux,initrd-end" if chosen => end = Some(number()),
                         "rng-seed" if chosen => tree.seed = value.to_vec(),
+                        "bootargs" if chosen => tree.arguments = string(value),
+                        "lk2nd,project" if chosen => tree.loader = string(value),
+                        // Two forms: a structure in the CPU's byte order that
+                        // starts with the address, or a property for each half.
+                        "atag,videolfb" if chosen => {
+                            if let Some(address) = value.first_chunk() {
+                                tree.mediatek_screen = Some(u64::from_le_bytes(*address));
+                            }
+                        }
+                        "atag,videolfb-fb_base_h" if chosen => picture.0 = number(),
+                        "atag,videolfb-fb_base_l" if chosen => picture.1 = number(),
+                        name if name.starts_with("rosp,") => {
+                            let name = String::from(&name[5..]);
+                            node.device.own.insert(name, words(value).collect());
+                        }
                         _ => {}
                     }
                 }
                 4 => {}
                 9 => {
+                    if picture != (0, 0) {
+                        tree.mediatek_screen
+                            .get_or_insert(picture.0 << 32 | picture.1);
+                    }
                     tree.initrd = start.zip(end).and_then(|(start, end)| {
                         Some((start, end.checked_sub(start).filter(|n| *n > 0)?))
                     });
@@ -312,6 +341,11 @@ mod tests {
         );
         assert_eq!(tree.initrd, Some((0x8200_0000, 0x10_0000)));
         assert_eq!(tree.seed, [1, 2, 3, 4]);
+        assert_eq!(tree.arguments, "rosp.safe quiet");
+        assert_eq!(tree.loader, "lk2nd-msm8916");
+        assert_eq!(tree.mediatek_screen, Some(0x1_7e60_5000));
+        let buttons = tree.find("test,buttons").next().unwrap();
+        assert_eq!(buttons.own["volume-up"], [107, 2]);
         let screen = tree.framebuffer.as_ref().unwrap();
         assert_eq!(screen.address, 0x8320_0000);
         assert_eq!((screen.width, screen.height), (720, 1280));

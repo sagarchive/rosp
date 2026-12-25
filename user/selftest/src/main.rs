@@ -165,6 +165,8 @@ fn isolation() -> i32 {
         Err(Error::Denied)
     );
     check!("flows", call(Call::NetFlows, &[out, 0]), Err(Error::Denied));
+    check!("log", call(Call::LogRead, &[out, 8]), Err(Error::Denied));
+    check!("power", call(Call::Power, &[0]), Err(Error::Denied));
     check!("unknown call", unsafe_raw(9999), Err(Error::Invalid));
 
     check!(

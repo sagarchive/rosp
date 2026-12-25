@@ -19,7 +19,7 @@ Every subsystem in the project scope, checked against the code on 25 December 20
 | Media pipeline | Missing | |
 | Graphics compositor | Partial | One app window at a time, software only |
 | Window manager | Partial | Open, close, switch home |
-| Input | Partial | Single touch. No gestures or keyboard |
+| Input | Partial | Single touch, or volume and power buttons. No gestures or keyboard. Drivers for real chips are tested against simulations, not hardware |
 | Storage | Partial | Crash-safe key-value store. No file system |
 | Permission manager | Partial | Network only |
 | Keystore | Missing | |
@@ -27,7 +27,7 @@ Every subsystem in the project scope, checked against the code on 25 December 20
 | Sensors, location, telephony | Missing | |
 | Package manager | Partial | Verifies and pins signers. Bundled apps only |
 | Application runtime | Partial | No threads, JIT or reflection |
-| System UI | Partial | Launcher, status bar, network panel |
+| System UI | Partial | Launcher, status bar, network panel, developer screen |
 | Kernel | Partial | Finds its hardware in the device tree. One core. Tested only in QEMU |
 
 ## Running on phones
@@ -35,5 +35,5 @@ Every subsystem in the project scope, checked against the code on 25 December 20
 | Route | Status |
 |-------|--------|
 | As an app on 64-bit ARM Android 7 or newer | Works in tests; see `android/`. Uses ROSP's runtime, framework and launcher. Android provides the kernel, display and touch |
-| [As the operating system](phone.md) on some Snapdragon phones | Starts in QEMU with a phone's memory layout, and shows the launcher. Not tried on a real phone. No touch yet |
+| [As the operating system](phone.md) on some Snapdragon phones | Starts in QEMU with a phone's memory layout, and shows the launcher. Used there with buttons only. Not tried on a real phone |
 | Replacing Android on "any phone" | Not possible with ROSP's kernel: touch, radios and power differ between models. See the [other routes](phone.md#routes-to-any-phone) |

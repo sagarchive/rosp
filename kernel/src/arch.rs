@@ -108,6 +108,7 @@ pub struct Console;
 
 impl Console {
     pub fn bytes(&mut self, bytes: &[u8]) {
+        crate::logbook::record(bytes);
         crate::screen::print(bytes);
         let base = UART.load(Ordering::Relaxed);
         if base == 0 {
@@ -308,6 +309,12 @@ pub fn timer_interrupt() -> u32 {
     TIMER_IRQ.load(Ordering::Relaxed)
 }
 
+/// Microseconds since some moment before the kernel started.
+pub fn micros() -> u64 {
+    let frequency = FREQUENCY.load(Ordering::Relaxed);
+    (sysreg!("cntvct_el0") as u128 * 1_000_000 / frequency as u128) as u64
+}
+
 pub fn millis() -> u64 {
     let frequency = FREQUENCY.load(Ordering::Relaxed);
     (sysreg!("cntvct_el0") as u128 * 1000 / frequency as u128) as u64
@@ -351,16 +358,26 @@ pub fn set_power(power: Power) {
 
 pub fn power_off() -> ! {
     const SYSTEM_OFF: u64 = 0x8400_0008;
+    firmware(SYSTEM_OFF)
+}
+
+pub fn restart() -> ! {
+    const SYSTEM_RESET: u64 = 0x8400_0009;
+    firmware(SYSTEM_RESET)
+}
+
+/// Ask for one of the two PSCI functions that do not return.
+fn firmware(function: u64) -> ! {
     // SAFETY: no reference to the cell is ever held.
     match unsafe { *POWER.0.get() } {
-        // SAFETY: SYSTEM_OFF takes no arguments. If firmware does not know it,
-        // it returns an error in x0, and may change x1 to x17.
+        // SAFETY: these functions take no arguments. If firmware does not know
+        // them, it returns an error in x0, and may change x1 to x17.
         Power::Hvc => unsafe {
-            asm!("hvc #0", inout("x0") SYSTEM_OFF => _, clobber_abi("C"), options(nostack));
+            asm!("hvc #0", inout("x0") function => _, clobber_abi("C"), options(nostack));
         },
         // SAFETY: as above.
         Power::Smc => unsafe {
-            asm!("smc #0", inout("x0") SYSTEM_OFF => _, clobber_abi("C"), options(nostack));
+            asm!("smc #0", inout("x0") function => _, clobber_abi("C"), options(nostack));
         },
         Power::Hold(line) => line.write(0, 0),
     }

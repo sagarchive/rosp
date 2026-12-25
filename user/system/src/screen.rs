@@ -1,10 +1,10 @@
 //! What the system draws: status and navigation bars, launcher, network panel.
 
 use crate::packages::Package;
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 use rosp_rt::{
     abi::{FLOW_BLOCKED, FLOW_CLOSED, FLOW_DNS, Flow},
-    flows, millis,
+    flows, log_tail, millis,
 };
 use rosp_ui::{Canvas, Color, Rect, Text};
 
@@ -19,6 +19,8 @@ const GOOD: Color = 0xFF35C08A;
 const BAD: Color = 0xFFE5604D;
 const TINTS: [Color; 5] = [0xFF1B7F5C, 0xFF1A5AC8, 0xFF9A4BC0, 0xFFC0762B, 0xFFB23A5E];
 
+const FOCUS: Color = 0xFFFFC53D;
+
 const COLUMNS: i32 = 4;
 const ROW: i32 = 56;
 const LIST_TOP: i32 = STATUS + 64;
@@ -27,6 +29,8 @@ const LIST_TOP: i32 = STATUS + 64;
 pub enum Screen {
     Home,
     Network,
+    /// The system log, and turning the machine off.
+    Developer,
     App(usize),
     Crashed(usize),
 }
@@ -37,6 +41,9 @@ pub enum Hit {
     Nothing,
     Home,
     Network,
+    Developer,
+    Restart,
+    PowerOff,
     Open(usize),
     Close(usize),
     Toggle(usize),
@@ -54,7 +61,45 @@ fn row(canvas: &Canvas, slot: i32) -> Rect {
     Rect::new(16, LIST_TOP + slot * (ROW + 8), canvas.width - 32, ROW)
 }
 
+/// The buttons of the developer screen.
+fn power_buttons(canvas: &Canvas) -> [Rect; 2] {
+    let (y, w) = (canvas.height - NAV - 68, (canvas.width - 48) / 2);
+    [16, 32 + w].map(|x| Rect::new(x, y, w, 52))
+}
+
+/// Mark what the volume buttons have selected.
+pub fn draw_focus(canvas: &mut Canvas, at: Rect) {
+    canvas.outline(at, 4, FOCUS);
+}
+
 impl Screen {
+    /// Everything that can be pressed, in the order the volume buttons step
+    /// through it. `window` is what the visible app reported.
+    pub fn targets(&self, canvas: &Canvas, packages: &[Package], window: &[Rect]) -> Vec<Rect> {
+        let (width, top) = (canvas.width, canvas.height - NAV);
+        let mut out: Vec<Rect> = match self {
+            Screen::Home => (0..packages.len() + 2)
+                .map(|i| icon(canvas, i as i32))
+                .collect(),
+            Screen::Network => (0..packages.len())
+                .filter(|i| packages[*i].wants_network())
+                .map(|i| row(canvas, i as i32))
+                .collect(),
+            Screen::Developer => power_buttons(canvas).into(),
+            Screen::App(_) => window.to_vec(),
+            Screen::Crashed(_) => Vec::new(),
+        };
+        match self {
+            Screen::Home => {}
+            Screen::App(_) => {
+                out.push(Rect::new(0, top, width / 2, NAV));
+                out.push(Rect::new(width / 2, top, width - width / 2, NAV));
+            }
+            _ => out.push(Rect::new(0, top, width, NAV)),
+        }
+        out
+    }
+
     pub fn hit(&self, canvas: &Canvas, packages: &[Package], x: i32, y: i32) -> Hit {
         if y >= canvas.height - NAV {
             return match self {
@@ -69,15 +114,21 @@ impl Screen {
         match self {
             Screen::App(p) => Hit::App(*p),
             Screen::Crashed(_) => Hit::Home,
-            Screen::Home => (0..=packages.len())
+            Screen::Home => (0..packages.len() + 2)
                 .find(|i| icon(canvas, *i as i32).contains(x, y))
-                .map_or(Hit::Nothing, |i| {
-                    if i == packages.len() {
-                        Hit::Network
-                    } else {
-                        Hit::Open(i)
-                    }
+                .map_or(Hit::Nothing, |i| match i.checked_sub(packages.len()) {
+                    None => Hit::Open(i),
+                    Some(0) => Hit::Network,
+                    Some(_) => Hit::Developer,
                 }),
+            Screen::Developer => {
+                let [restart, off] = power_buttons(canvas);
+                match () {
+                    _ if restart.contains(x, y) => Hit::Restart,
+                    _ if off.contains(x, y) => Hit::PowerOff,
+                    _ => Hit::Nothing,
+                }
+            }
             Screen::Network => (0..packages.len())
                 .find(|i| row(canvas, *i as i32).contains(x, y) && packages[*i].wants_network())
                 .map_or(Hit::Nothing, Hit::Toggle),
@@ -99,6 +150,7 @@ impl Screen {
         match self {
             Screen::Home => home(canvas, text, packages),
             Screen::Network => network(canvas, text, packages),
+            Screen::Developer => developer(canvas, text),
             Screen::App(_) if has_window => {}
             Screen::App(p) => {
                 let label = format!("Starting {}", packages[*p].manifest.label);
@@ -156,11 +208,13 @@ fn centered(canvas: &mut Canvas, text: &mut Text, label: &str, color: Color) {
 
 fn home(canvas: &mut Canvas, text: &mut Text, packages: &[Package]) {
     text.draw(canvas, "ROSP", 24, STATUS + 36, 34, INK);
-    for i in 0..=packages.len() {
+    let apps = packages.iter().map(|p| p.manifest.label.as_str());
+    let labels = apps.chain(["Network", "Developer"]);
+    for (i, label) in labels.enumerate() {
         let at = icon(canvas, i as i32);
-        let (label, tint) = match packages.get(i) {
-            Some(p) => (p.manifest.label.as_str(), TINTS[i % TINTS.len()]),
-            None => ("Network", 0xFF3A4456),
+        let tint = match i < packages.len() {
+            true => TINTS[i % TINTS.len()],
+            false => 0xFF3A4456,
         };
         canvas.fill_round(at, 18, tint);
         let initial: String = label.chars().take(1).collect();
@@ -168,6 +222,29 @@ fn home(canvas: &mut Canvas, text: &mut Text, packages: &[Package]) {
         text.draw(canvas, &initial, x, at.y + 15, 34, 0xFFFFFFFF);
         let x = at.x + (at.w - text.width(label, 15)) / 2;
         text.draw(canvas, label, x, at.y + at.h + 8, 15, INK);
+    }
+}
+
+fn developer(canvas: &mut Canvas, text: &mut Text) {
+    text.draw(canvas, "Developer", 16, STATUS + 18, 26, INK);
+    let buttons = power_buttons(canvas);
+    for (at, label) in buttons.into_iter().zip(["Restart", "Power off"]) {
+        canvas.fill_round(at, 12, PANEL);
+        let x = at.x + (at.w - text.width(label, 16)) / 2;
+        text.draw(canvas, label, x, at.y + 16, 16, INK);
+    }
+    // The end of the log, from the bottom up.
+    let log = log_tail(8 << 10).unwrap_or_default();
+    let log = String::from_utf8_lossy(&log);
+    let mut y = buttons[0].y - 12;
+    for line in log.lines().rev() {
+        for part in text.wrap(line, 13, canvas.width - 32).iter().rev() {
+            y -= 18;
+            if y < LIST_TOP {
+                return;
+            }
+            text.draw(canvas, part, 16, y, 13, DIM);
+        }
     }
 }
 

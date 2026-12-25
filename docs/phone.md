@@ -1,16 +1,26 @@
 # ROSP on a phone
 
-`tools/build.sh` makes `build/release/rosp-phone.img`: ROSP's own kernel and system for phones with a Snapdragon 410, 412, 415, 425, 430, 450, 615, 616, 625, 626 or 632. It is one image for all of them.
+**It has not been started on a real phone yet.** `tests/boot/phone.py` unpacks the images as a bootloader does and starts them in QEMU with a phone's CPU, RAM layout and screen. QEMU cannot show whether a real chip behaves the same.
 
-**It has not been started on a real phone yet.** It passes `tests/boot/phone.py`, which unpacks the image as the bootloader does and starts it in QEMU with a phone's CPU, RAM layout and screen. QEMU cannot show whether a real chip behaves the same.
+| Phone | How | Screen | Buttons | Touch |
+|-------|-----|--------|---------|-------|
+| Snapdragon 410 to 632, such as the Moto G 2015 | `rosp-phone.img`, one image for all | Yes | Yes | For [twelve models](#touch-screens) |
+| MediaTek Helio G80 and G85, such as the Redmi Note 9 | [Inside the phone's stock image](#mediatek-the-redmi-note-9) | Yes | Yes | No |
 
-## What to expect
+Wi-Fi, calls, sound, camera, storage and charging control do not work anywhere. Nothing is written to the phone, because ROSP has no driver for its storage, so settings last until power off.
 
-- A few lines of text, then ROSP's launcher. If something fails, the reason stays on the screen.
-- **No touch, buttons, Wi-Fi, sound or charging control.** You can look at it, not use it.
-- Nothing is written to the phone: ROSP has no driver for its storage. Settings last until power off.
+## Using it
 
-## Try it
+- **Volume buttons** move the yellow frame, **power** presses what is in it. This works inside apps too.
+- **Developer**, the last icon, shows the system log and what hardware was found, with buttons to restart and power off.
+- If ROSP stops, the reason stays on the screen. Hold the power button for about 10 seconds to restart into Android.
+
+## Snapdragon phones
+
+`tools/build.sh` makes two images in `build/release`:
+
+- `rosp-phone.img`: everything.
+- `rosp-phone-safe.img`: **recovery**. It starts without the drivers for buttons and touch, and opens the developer screen. Use it when the first one hangs or restarts the phone.
 
 You need an unlocked bootloader, a computer with `fastboot`, and a charged battery. Do not use `fastboot flash`: every command here only loads into memory.
 
@@ -28,13 +38,29 @@ You need an unlocked bootloader, a computer with `fastboot`, and a charged batte
    fastboot boot rosp-phone.img
    ```
 
-To return to Android, hold the power button for about 10 seconds.
-
 If a phone's own bootloader refuses `fastboot boot`, stop: the alternative is flashing, which replaces the phone's boot image.
+
+### Touch screens
+
+There is one driver for each touch chip maker (Synaptics, FocalTech, Goodix), not for each phone. How a phone wires its chip is a few lines in [`phone/qcom-2015-2018.dts`](../phone/qcom-2015-2018.dts), which has: Moto E 2015, Moto G 2015, Moto G4 Play, Moto G5 Plus, Moto G6, Redmi 3S, Redmi 4A, Redmi 5A, Redmi Note 4 (Snapdragon), Redmi 5 Plus, Mi A1 and Mi A2 Lite. Adding a phone with one of these chips takes no code.
+
+## MediaTek: the Redmi Note 9
+
+lk2nd does not support MediaTek, and `fastboot boot` is [reported broken](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/issues/2356) on Xiaomi's MediaTek phones. So ROSP has to be flashed, inside an image the phone already accepts:
+
+```sh
+mkbootimg repack stock-recovery.img kernel.img system.img rosp-recovery.img
+```
+
+This keeps everything in the phone's own recovery image except its kernel and ramdisk. Flashed to the **recovery** partition, it leaves Android alone: the phone starts Android as usual, and ROSP when started into recovery. Flashing the stock recovery image again undoes it.
+
+**Do not do this yet unless you accept the risk.** It has not been tried on a real phone, and you need the stock recovery image of exactly the installed version before you begin.
+
+The touch screen will need more: some units have a Novatek chip that starts empty and needs the maker's own firmware loaded every time.
 
 ## Which phones
 
-These have a chip the image covers and are on lk2nd's [device list](https://github.com/msm8916-mainline/lk2nd/blob/main/Documentation/devices.md).
+These Snapdragon phones have a chip the image covers and are on lk2nd's [device list](https://github.com/msm8916-mainline/lk2nd/blob/main/Documentation/devices.md).
 
 | Maker | Models |
 |-------|--------|
@@ -52,15 +78,16 @@ Everything the kernel needs to start is either part of the ARM architecture or t
 | CPU, memory protection, timer | The ARM architecture: the same on every 64-bit phone |
 | Interrupt controller | One of two ARM designs, GICv2 or GICv3. ROSP has both |
 | RAM size, reserved RAM, device addresses | The device tree the bootloader passes |
-| Screen | The bootloader has already turned it on. The kernel draws into the same memory |
+| Screen | The bootloader has already turned it on. The kernel draws into the same memory. lk2nd describes it; on MediaTek, the kernel reads the display controller to see what it is showing |
+| Buttons | On the power chip and one or two pins, the same for all phones with a chip family |
 
-This stops at everything that has to be switched on first. Touch controllers, power chips, storage, radios and GPUs differ in wiring, start-up order and firmware, so each needs a driver, and some need files from the phone's maker.
+This stops at everything that has to be switched on first. Storage, radios, GPUs and cameras differ in wiring, start-up order and firmware, so each needs a driver, and some need files from the phone's maker.
 
 ## Routes to any phone
 
 | Route | Phones | Keeps ROSP's kernel | Touch, Wi-Fi, calls |
 |-------|--------|---------------------|---------------------|
-| This image | 64-bit, unlocked, with a bootloader that passes on its screen | Yes | One driver at a time |
+| ROSP's own kernel, as described here | 64-bit, unlocked, with a bootloader that passes on its screen | Yes | One driver at a time |
 | Generic system image: ROSP's user space on the phone's own Linux kernel and vendor drivers | [Unlocked phones that launched with Android 9 or newer](https://developer.android.com/topic/generic-system-image) | No | From the phone's own drivers |
 | [The Android app](../README.md#on-an-android-phone) | 64-bit ARM, Android 7 or newer | No | Android provides them |
 

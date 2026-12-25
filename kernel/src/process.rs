@@ -5,10 +5,13 @@
 //! later; whoever makes that possible writes the result into its saved
 //! registers.
 
-use crate::arch::{Console, Frame, Gic, arm_timer, millis, power_off, timer_interrupt, wait};
+use crate::arch::{
+    Console, Frame, Gic, arm_timer, millis, power_off, restart, timer_interrupt, wait,
+};
 use crate::log;
 use crate::mm::{self, Access, Space};
 use crate::net::Network;
+use crate::phone::Phone;
 use crate::random::Random;
 use crate::screen::Display;
 use crate::virtio::input::Input;
@@ -19,7 +22,7 @@ use alloc::{
     vec::Vec,
 };
 use rosp_abi::{
-    Call, EVENT_EXIT, EVENT_POINTER, EXIT_FAULT, EXIT_KILLED, Error, Flow, MAX_MESSAGE,
+    Call, EVENT_EXIT, EVENT_KEY, EVENT_POINTER, EXIT_FAULT, EXIT_KILLED, Error, Flow, MAX_MESSAGE,
     MessageInfo, SYSTEM_UID, layout,
 };
 use rosp_apk_format::zip::Zip;
@@ -88,6 +91,7 @@ pub struct Kernel {
     pub rng: Option<Random>,
     pub display: Option<Display>,
     pub input: Option<Input>,
+    pub phone: Phone,
     pub net: Option<Network>,
     pub data: Option<(Box<dyn Disk>, Store)>,
     processes: BTreeMap<Pid, Process>,
@@ -138,6 +142,7 @@ impl Kernel {
             rng: None,
             display: None,
             input: None,
+            phone: Phone::default(),
             net: None,
             data: None,
             processes: BTreeMap::new(),
@@ -418,6 +423,21 @@ impl Kernel {
             let text = self.read(a[0], a[1], 4096)?;
             Console.bytes(&text);
             return done(0);
+        }
+        if is(Call::LogRead) {
+            self.require_system()?;
+            let text = crate::logbook::tail(a[1].min(32 << 10) as usize);
+            self.write(a[0], &text)?;
+            return done(text.len() as u64);
+        }
+        if is(Call::Power) {
+            self.require_system()?;
+            if a[0] != 0 {
+                log!("restarting");
+                restart();
+            }
+            log!("powering off");
+            power_off();
         }
         if is(Call::Sleep) {
             return Ok(Outcome::Wait(Wait::Sleep, millis().saturating_add(a[0])));
@@ -804,7 +824,16 @@ impl Kernel {
             }
             self.gic.complete(id);
         }
-        let reports = self.input.as_mut().map(|i| i.poll()).unwrap_or_default();
+        let mut reports = self.input.as_mut().map(|i| i.poll()).unwrap_or_default();
+        if tick {
+            let (buttons, finger) = self.phone.poll();
+            reports.extend(finger);
+            for button in buttons {
+                // In the order of the `KEY_*` constants.
+                let body = (button as u32).to_le_bytes().to_vec();
+                let _ = self.deliver(1, 0, 0, EVENT_KEY, 0, body);
+            }
+        }
         if let Some(display) = &self.display {
             let (w, h) = display.size();
             let (w, h) = (w as u64, h as u64);

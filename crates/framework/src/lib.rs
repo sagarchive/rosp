@@ -156,6 +156,11 @@ impl App {
         self.settle(result)
     }
 
+    /// Everything that reacts to a tap, in window coordinates and tree order.
+    pub fn targets(&mut self) -> Vec<Rect> {
+        view::targets(&mut self.vm).unwrap_or_default()
+    }
+
     /// Run handler messages that are due.
     pub fn tick(&mut self) -> core::result::Result<(), Stop> {
         let result = classes::run_timers(&mut self.vm);

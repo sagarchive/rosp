@@ -20,7 +20,7 @@
 | M13 System UI | Partial | Launcher, status bar, network panel | Settings, notifications, lock screen, keyboard |
 | M14 Android compatibility | Not started | | |
 | M15 Performance | Not started | | |
-| M16 Physical device | Partial | [Image for eleven Snapdragon chips](phone.md), tested with a phone's memory layout in QEMU | A start on a real phone; touch, buttons, storage, radios |
+| M16 Physical device | Partial | [Images](phone.md) for eleven Snapdragon chips and the Helio G85, drivers for buttons and three makes of touch screen, developer screen, safe start | A start on a real phone; storage, radios, sound |
 | M17 Rust kernel | Partial | User space runs without Linux, on one core | Multiple cores, power management, real drivers, Linux system calls |
 
 ## Suggested next steps
@@ -28,5 +28,5 @@
 1. **Threads** in the runtime. Nearly every real app needs them, and Android forbids network access on the main thread.
 2. **Intents, `SharedPreferences`, `ImageView`, `ScrollView`, `EditText`** and an on-screen keyboard.
 3. **Run open-source APKs** (F-Droid) and let their missing-class errors set the order of work.
-4. **Start the phone image on a Moto G 2015**, then add its buttons and touch screen.
+4. **Start the phone image on a Moto G 2015** and fix what differs from the tests.
 5. **Decide on the generic system image route** in [phone.md](phone.md#routes-to-any-phone), which trades ROSP's kernel for working hardware.

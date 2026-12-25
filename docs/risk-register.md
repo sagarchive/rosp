@@ -10,6 +10,7 @@
 | R6 | The interpreter is slow and has no JIT | Poor performance and battery life | M15. Measure first |
 | R7 | Trademark and API licensing (the Android name, Java APIs) | Legal exposure | Get legal advice before distributing or marketing |
 | R8 | The repository has no license | Others cannot legally use or contribute | The owner must choose one |
+| R9 | A driver for a power or touch chip is wrong on real hardware | The phone hangs or restarts | Drivers never set a voltage, every wait has a limit, and the safe image starts without them |
 
 ## Known security gaps
 

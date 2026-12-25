@@ -596,6 +596,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosp-drivers"
+version = "0.1.0"
+
+[[package]]
 name = "rosp-embed"
 version = "0.1.0"
 dependencies = [

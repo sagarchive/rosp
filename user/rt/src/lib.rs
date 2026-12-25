@@ -210,6 +210,19 @@ macro_rules! println {
     ($($arg:tt)*) => { $crate::log(format_args!($($arg)*)) };
 }
 
+/// The end of the system log, at most `len` bytes. System only.
+pub fn log_tail(len: usize) -> Result<Vec<u8>> {
+    let mut out = alloc::vec![0; len];
+    let got = call(Call::LogRead, &[ptr_mut(&mut out[..]), len as u64])? as usize;
+    out.truncate(got);
+    Ok(out)
+}
+
+/// Turn the machine off, or restart it. System only; returns only on error.
+pub fn power(restart: bool) -> Result<()> {
+    call(Call::Power, &[restart as u64]).map(|_| ())
+}
+
 // ---- processes and time ----
 
 pub fn exit(code: i32) -> ! {
@@ -428,6 +441,11 @@ impl Drop for View {
 pub struct Display {
     pub width: usize,
     pub height: usize,
+    /// Real pixels to one of ours, across and down. Phones pack two to four
+    /// times as many into an inch as the interface is drawn for.
+    pub scale: usize,
+    /// Real pixels in a row.
+    stride: usize,
 }
 
 impl Display {
@@ -435,26 +453,44 @@ impl Display {
     pub fn open() -> Result<Self> {
         let mut info = [0u64; 3];
         call(Call::DisplayMap, &[ptr_mut(&mut info)])?;
+        let [width, height] = [info[1] as usize, info[2] as usize];
+        let scale = (width / 480).max(1);
         Ok(Display {
-            width: info[1] as usize,
-            height: info[2] as usize,
+            width: width / scale,
+            height: height / scale,
+            scale,
+            stride: width,
         })
     }
 
     /// Show rows `y..y + height` of a full-size frame.
     pub fn show(&mut self, frame: &[u32], y: usize, height: usize) {
-        let from = y.min(self.height) * self.width;
-        let to = (y + height).min(self.height) * self.width;
-        let Some(rows) = frame.get(from..to) else {
-            return;
-        };
-        // SAFETY: the framebuffer is mapped writable with `width * height`
-        // words, and `to` is within that.
-        unsafe {
-            let at = (layout::DISPLAY as *mut u32).add(from);
-            at.copy_from_nonoverlapping(rows.as_ptr(), rows.len());
+        let end = (y + height).min(self.height);
+        for y in y..end {
+            let Some(row) = frame.get(y * self.width..(y + 1) * self.width) else {
+                return;
+            };
+            for copy in 0..self.scale {
+                let from = (y * self.scale + copy) * self.stride;
+                // SAFETY: the framebuffer is mapped writable with `stride`
+                // words for each real row. `open` rounded both sizes down, so
+                // `scale` times `width` and `height` stay inside it.
+                unsafe {
+                    let at = (layout::DISPLAY as *mut u32).add(from);
+                    if self.scale == 1 {
+                        at.copy_from_nonoverlapping(row.as_ptr(), row.len());
+                        continue;
+                    }
+                    for (x, pixel) in row.iter().enumerate() {
+                        for i in 0..self.scale {
+                            at.add(x * self.scale + i).write(*pixel);
+                        }
+                    }
+                }
+            }
         }
-        let _ = call(Call::DisplayFlush, &[y as u64, height as u64]);
+        let [y, height] = [y, end.saturating_sub(y)].map(|v| (v * self.scale) as u64);
+        let _ = call(Call::DisplayFlush, &[y, height]);
     }
 }
 

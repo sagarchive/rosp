@@ -71,6 +71,15 @@ impl Canvas {
     }
 
     /// Fill a rectangle with anti-aliased rounded corners.
+    /// A frame of the given thickness, just inside `rect`.
+    pub fn outline(&mut self, rect: Rect, by: i32, color: Color) {
+        let Rect { x, y, w, h } = rect;
+        self.fill(Rect::new(x, y, w, by), color);
+        self.fill(Rect::new(x, y + h - by, w, by), color);
+        self.fill(Rect::new(x, y + by, by, h - 2 * by), color);
+        self.fill(Rect::new(x + w - by, y + by, by, h - 2 * by), color);
+    }
+
     pub fn fill_round(&mut self, rect: Rect, radius: i32, color: Color) {
         let r = radius.min(rect.w / 2).min(rect.h / 2).max(0);
         let (x0, x1) = (rect.x.max(0), (rect.x + rect.w).min(self.width));

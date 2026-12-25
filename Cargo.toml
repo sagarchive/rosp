@@ -6,6 +6,7 @@ members = [
     "crates/contracts",
     "crates/formats/dex-format",
     "crates/formats/apk-format",
+    "crates/drivers",
     "crates/embed",
     "crates/framework",
     "crates/kcore",

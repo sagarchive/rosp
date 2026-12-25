@@ -9,23 +9,27 @@
 extern crate alloc;
 
 mod arch;
+mod logbook;
 mod mm;
 mod net;
+mod phone;
 mod process;
 mod random;
 mod screen;
 mod virtio;
 
-use alloc::boxed::Box;
+use alloc::{boxed::Box, string::String};
 use arch::{Frame, Gic, Mmio, Power};
 use core::cell::UnsafeCell;
 use mm::virt;
 use net::Network;
+use phone::Phone;
 use process::Kernel;
 use random::Random;
 use rosp_abi::SYSTEM_UID;
 use rosp_apk_format::zip::Zip;
-use rosp_kcore::fdt::Tree;
+use rosp_drivers::mediatek;
+use rosp_kcore::fdt::{Framebuffer, Tree};
 use rosp_kcore::frames::{Frames, PAGE};
 use rosp_kcore::log::{Disk, RamDisk, SECTOR, Store};
 use rosp_kcore::ram;
@@ -96,6 +100,29 @@ fn interrupt_controller(tree: &Tree) -> Option<Gic> {
     unsafe { Gic::v3(Mmio::new(distributor.0), Mmio::new(cores.0), cores.1) }
 }
 
+/// MediaTek bootloaders give the address of their picture, and nothing else.
+/// The rest is in the registers of the part that is showing it.
+fn mediatek_screen(tree: &Tree) -> Option<Framebuffer> {
+    let promised = tree.mediatek_screen?;
+    let overlay = tree.find("mediatek,disp_ovl0").next()?.reg.first()?;
+    // SAFETY: registers the device tree described, in a part of the chip that
+    // is powered, because the bootloader's picture is on the screen.
+    let layer = mediatek::shown_layer(&unsafe { Mmio::new(overlay.0) })?;
+    // The bootloader may use any part of its memory, which starts there.
+    let near = (promised..promised + (64 << 20)).contains(&(layer.address as u64));
+    near.then(|| Framebuffer {
+        address: layer.address as u64,
+        width: layer.width,
+        height: layer.height,
+        stride: layer.stride,
+        format: String::from(match layer.pixel {
+            2 => "r5g6b5",
+            3 => "r8g8b8",
+            _ => "x8r8g8b8",
+        }),
+    })
+}
+
 fn power(tree: &Tree) -> Option<Power> {
     if let Some(line) = tree.find("qcom,pshold").next().and_then(|d| d.reg.first()) {
         // SAFETY: a register the device tree described.
@@ -121,7 +148,8 @@ extern "C" fn kernel_main(tree: u64, loaded: u64) {
     if let Some(uart) = tree.find("arm,pl011").next() {
         arch::set_console(uart.reg[0].0);
     }
-    let description = tree.framebuffer.as_ref();
+    let description = tree.framebuffer.clone().or_else(|| mediatek_screen(&tree));
+    let description = description.as_ref();
     // SAFETY: the bootloader says it is showing this memory.
     let screen = description.and_then(|d| unsafe { Screen::new(d) });
     if let Some(screen) = screen {
@@ -134,6 +162,10 @@ extern "C" fn kernel_main(tree: u64, loaded: u64) {
     }
     if let Some(power) = power(&tree) {
         arch::set_power(power);
+    }
+    for dog in tree.find("mediatek,toprgu").filter_map(|d| d.reg.first()) {
+        // SAFETY: as below.
+        mediatek::stop_watchdog(&unsafe { Mmio::new(dog.0) });
     }
     for dog in tree.find("qcom,kpss-wdt").filter_map(|d| d.reg.first()) {
         // SAFETY: registers the device tree described. The bootloader may have
@@ -249,8 +281,17 @@ extern "C" fn kernel_main(tree: u64, loaded: u64) {
         Some(Display::Canvas(canvas))
     });
     (kernel.rng, kernel.input) = (rng, input);
+    // For when a driver crashes a phone: start with only what is needed to
+    // show a picture.
+    let safe = tree.arguments.split(' ').any(|word| word == "rosp.safe");
+    if safe {
+        log!("safe start: buttons and touch screen are off");
+    } else {
+        kernel.phone = Phone::find(&tree, screen.map(|s| (s.width, s.height)));
+    }
+    let argument: &[u8] = if safe { b"safe" } else { b"" };
     kernel
-        .spawn("bin/system", SYSTEM_UID, b"")
+        .spawn("bin/system", SYSTEM_UID, argument)
         .expect("system server");
     // SAFETY: still single-threaded, before the first process runs.
     unsafe { *KERNEL.0.get() = Some(kernel) };

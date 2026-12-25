@@ -92,6 +92,15 @@ fn tell(message: &[u32]) -> Result<(), Failure> {
     }
 }
 
+/// Say what can be tapped, for phones used with buttons.
+fn tell_targets(app: &mut App) -> Result<(), Failure> {
+    let mut message = alloc::vec![window::TARGETS];
+    for r in app.targets().iter().take(window::MAX_TARGETS) {
+        message.extend([r.x, r.y, r.w, r.h].map(|v| v as u32));
+    }
+    tell(&message)
+}
+
 fn run_app(path: &str, width: i32, height: i32) -> Result<(), Failure> {
     let started = millis();
     let apk = rosp_rt::read_file(path).map_err(text)?;
@@ -111,6 +120,7 @@ fn run_app(path: &str, width: i32, height: i32) -> Result<(), Failure> {
     }
     surface.write(&canvas.pixels);
     tell(&[window::CREATE, surface.handle, width as u32, height as u32])?;
+    tell_targets(&mut app)?;
     println!("{path}: first frame after {} ms", millis() - started);
 
     loop {
@@ -118,7 +128,7 @@ fn run_app(path: &str, width: i32, height: i32) -> Result<(), Failure> {
             if app.dirty() {
                 app.draw(&mut canvas)?;
                 surface.write(&canvas.pixels);
-                if tell(&[window::FRAME]).is_err() {
+                if tell(&[window::FRAME]).is_err() || tell_targets(&mut app).is_err() {
                     return Err(Stop::Finished);
                 }
             }

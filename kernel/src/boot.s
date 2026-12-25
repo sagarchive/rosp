@@ -1,6 +1,6 @@
 // Entry with the MMU off, as the Linux arm64 boot protocol describes: x0 is the
-// physical address of the device tree, and the image is loaded at any multiple
-// of 2 MiB. Every phone bootloader and QEMU's `-kernel` can start this.
+// physical address of the device tree. Every phone bootloader and QEMU's
+// `-kernel` can start this.
 .equ DEVICE, 0x0060000000000401  // block: device memory, never executable
 .equ NORMAL, 0x0040000000000705  // block: write-back, kernel only
 
@@ -18,6 +18,27 @@ _start:
 1:
     msr     daifset, #0xf
     mov     x20, x0
+    // Some bootloaders put every kernel 512 KiB into RAM. Move up to the next
+    // multiple of 2 MiB: last bytes first, as the two places may overlap.
+    adrp    x1, _start
+    tst     x1, #0x1fffff
+    b.eq    3f
+    add     x2, x1, #0x200, lsl #12
+    and     x2, x2, #~0x1fffff
+    adrp    x3, __bss_start
+    sub     x3, x3, x1
+    add     x4, x1, x3
+    add     x5, x2, x3
+2:  ldp     x6, x7, [x4, #-16]!
+    stp     x6, x7, [x5, #-16]!
+    cmp     x4, x1
+    b.hi    2b
+    dsb     sy
+    ic      iallu
+    dsb     sy
+    isb
+    br      x2                      // starts over, now in the right place
+3:
     // Run on the first core only.
     mrs     x1, mpidr_el1
     and     x1, x1, #0xff

@@ -480,6 +480,28 @@ pub fn tap(vm: &mut Vm, x: i32, y: i32) -> VmResult<()> {
     Ok(())
 }
 
+/// Rectangles of the visible views that handle taps, from the top down.
+pub fn targets(vm: &mut Vm) -> VmResult<Vec<Rect>> {
+    fn walk(vm: &mut Vm, view: Ref, out: &mut Vec<Rect>) -> VmResult<()> {
+        if int(vm, view, "visibility")? != 0 {
+            return Ok(());
+        }
+        if vm.field(view, "onClick")? != 0 || vm.field(view, "onClickName")? != 0 {
+            out.push(rect(vm, view)?);
+        }
+        for child in children(vm, view)? {
+            walk(vm, child, out)?;
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    let content = state(vm)?.content;
+    if content != 0 {
+        walk(vm, content, &mut out)?;
+    }
+    Ok(out)
+}
+
 pub fn perform_click(vm: &mut Vm, view: Ref) -> VmResult<u64> {
     Ok(click(vm, view)? as u64)
 }

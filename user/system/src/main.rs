@@ -13,10 +13,13 @@ use alloc::{format, string::String, vec::Vec};
 use packages::Package;
 use rosp_rt::{
     Display, View,
-    abi::{EVENT_EXIT, EVENT_POINTER, FIRST_APP_UID, MessageInfo, SYSTEM_UID, window},
-    kill, millis, println, receive, reply, send, set_network, spawn,
+    abi::{
+        EVENT_EXIT, EVENT_KEY, EVENT_POINTER, FIRST_APP_UID, KEY_POWER, KEY_VOLUME_UP, MessageInfo,
+        SYSTEM_UID, window,
+    },
+    kill, millis, power, println, receive, reply, send, set_network, spawn,
 };
-use rosp_ui::{Canvas, Text};
+use rosp_ui::{Canvas, Rect, Text};
 use screen::{Hit, NAV, STATUS, Screen};
 
 rosp_rt::main!(main);
@@ -27,6 +30,8 @@ struct Running {
     package: usize,
     /// Its surface, once it has drawn a frame.
     window: Option<View>,
+    /// What can be tapped in it, on the screen.
+    targets: Vec<Rect>,
     /// When to stop waiting for a clean exit.
     deadline: Option<u64>,
 }
@@ -38,6 +43,8 @@ struct System {
     canvas: Canvas,
     text: Text,
     screen: Screen,
+    /// Which target the volume buttons selected, once they are used.
+    focus: Option<usize>,
     /// Whether the pointer was down in the last report.
     down: bool,
     dirty: bool,
@@ -46,7 +53,7 @@ struct System {
     minute: u64,
 }
 
-fn main(_: &'static str) -> i32 {
+fn main(argument: &'static str) -> i32 {
     let boots = rosp_rt::load("boots")
         .ok()
         .and_then(|b| b.try_into().ok())
@@ -68,7 +75,12 @@ fn main(_: &'static str) -> i32 {
         display,
         canvas: Canvas::new(w as i32, h as i32),
         text: Text::new(),
-        screen: Screen::Home,
+        // After a safe start, show what the kernel found.
+        screen: match argument {
+            "safe" => Screen::Developer,
+            _ => Screen::Home,
+        },
+        focus: None,
         down: false,
         dirty: true,
         window_dirty: false,
@@ -99,7 +111,8 @@ impl System {
             self.handle(info, body);
         }
         let now = millis();
-        if now / 60_000 != self.minute || matches!(self.screen, Screen::Network) {
+        if now / 60_000 != self.minute || matches!(self.screen, Screen::Network | Screen::Developer)
+        {
             self.minute = now / 60_000;
             self.dirty = true;
         }
@@ -119,13 +132,16 @@ impl System {
             match info.code {
                 EVENT_EXIT => self.exited(next(), next() as i32),
                 EVENT_POINTER => {
-                    let (x, y, down) = (next() as i32, next() as i32, next() != 0);
+                    let scale = self.display.as_ref().map_or(1, |d| d.scale) as u32;
+                    let [x, y] = [next(), next()].map(|v| (v / scale) as i32);
+                    let down = next() != 0;
                     // Act on the press, once.
                     if down && !self.down {
                         self.press(x, y);
                     }
                     self.down = down;
                 }
+                EVENT_KEY => self.key(next()),
                 _ => {}
             }
             return;
@@ -134,9 +150,77 @@ impl System {
             window::CREATE => self.create(info.pid, next(), next(), next()),
             window::FRAME => self.refresh(info.pid),
             window::READY => true,
+            window::TARGETS => self.set_targets(info.pid, words),
             _ => false,
         };
         let _ = reply(info.token, &[done as u8]);
+    }
+
+    /// Remember what an app says can be tapped, cut to its window.
+    fn set_targets(&mut self, pid: u32, words: impl Iterator<Item = u32>) -> bool {
+        let (width, height) = self.app_size();
+        let words: Vec<i32> = words.map(|w| w as i32).collect();
+        let Some(running) = self.running.iter_mut().find(|r| r.pid == pid) else {
+            return false;
+        };
+        running.targets = words
+            .chunks_exact(4)
+            .take(window::MAX_TARGETS)
+            .filter_map(|r| {
+                let [x, y] = [r[0].clamp(0, width), r[1].clamp(0, height)];
+                let right = r[0].saturating_add(r[2]).clamp(x, width);
+                let bottom = r[1].saturating_add(r[3]).clamp(y, height);
+                let visible = right - x > 8 && bottom - y > 8;
+                visible.then(|| Rect::new(x, y + STATUS, right - x, bottom - y))
+            })
+            .collect();
+        true
+    }
+
+    /// Everything that can be pressed right now.
+    fn targets(&self) -> Vec<Rect> {
+        let window = match self.screen {
+            Screen::App(p) => self.running.iter().find(|r| r.package == p),
+            _ => None,
+        };
+        let window = window.map_or(&[][..], |r| &r.targets);
+        self.screen.targets(&self.canvas, &self.packages, window)
+    }
+
+    /// Volume buttons move through what can be pressed; power presses it.
+    fn key(&mut self, key: u32) {
+        let targets = self.targets();
+        let count = targets.len();
+        if count == 0 {
+            return;
+        }
+        self.dirty = true;
+        let Some(focus) = self.focus.map(|f| f.min(count - 1)) else {
+            // The first button only shows where the selection starts.
+            self.focus = Some(0);
+            return;
+        };
+        match key {
+            KEY_POWER => {
+                let (at, before) = (targets[focus], self.screen);
+                self.press(at.x + at.w / 2, at.y + at.h / 2);
+                if self.screen != before {
+                    self.focus = Some(0);
+                }
+            }
+            KEY_VOLUME_UP => self.focus = Some((focus + count - 1) % count),
+            _ => self.focus = Some((focus + 1) % count),
+        }
+    }
+
+    fn draw_focus(&mut self) {
+        let targets = self.targets();
+        if let Some(at) = self
+            .focus
+            .and_then(|f| targets.get(f.min(targets.len() - 1)))
+        {
+            screen::draw_focus(&mut self.canvas, *at);
+        }
     }
 
     fn app_size(&self) -> (i32, i32) {
@@ -202,6 +286,7 @@ impl System {
                 pid,
                 package,
                 window: None,
+                targets: Vec::new(),
                 deadline: None,
             }),
             Err(e) => {
@@ -217,6 +302,10 @@ impl System {
             Hit::Nothing => {}
             Hit::Home => self.screen = Screen::Home,
             Hit::Network => self.screen = Screen::Network,
+            Hit::Developer => self.screen = Screen::Developer,
+            Hit::Restart | Hit::PowerOff => {
+                let _ = power(hit == Hit::Restart);
+            }
             Hit::Open(package) => self.open(package),
             Hit::Toggle(package) => {
                 let p = &mut self.packages[package];
@@ -267,6 +356,7 @@ impl System {
         let has_window = self.copy_window();
         self.screen
             .draw(&mut self.canvas, &mut self.text, &self.packages, has_window);
+        self.draw_focus();
         if let Some(display) = &mut self.display {
             display.show(&self.canvas.pixels, 0, self.canvas.height as usize);
         }
@@ -275,9 +365,11 @@ impl System {
     /// Update only the app's part of the screen.
     fn draw_window(&mut self) {
         self.window_dirty = false;
-        if self.copy_window()
-            && let Some(display) = &mut self.display
-        {
+        if !self.copy_window() {
+            return;
+        }
+        self.draw_focus();
+        if let Some(display) = &mut self.display {
             let height = self.canvas.height - STATUS - NAV;
             display.show(&self.canvas.pixels, STATUS as usize, height as usize);
         }

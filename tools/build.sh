@@ -50,8 +50,11 @@ for mode in "${modes[@]}"; do
     # What Android bootloaders expect: compressed kernel, then device tree.
     dtc -q -I dts -O dtb -o "$out/phone.dtb" phone/qcom-2015-2018.dts
     gzip -9nc "$out/kernel.img" | cat - "$out/phone.dtb" > "$out/phone.kernel"
+    arguments=lk2nd.pass-simplefb=autorefresh
     target/release/mkbootimg "$out/phone.kernel" "$out/system.img" \
-        lk2nd.pass-simplefb=autorefresh "$out/rosp-phone.img"
+        "$arguments" "$out/rosp-phone.img"
+    target/release/mkbootimg "$out/phone.kernel" "$out/system.img" \
+        "$arguments rosp.safe" "$out/rosp-phone-safe.img"
     rm "$out/phone.dtb" "$out/phone.kernel"
     [ -e "$out/data.img" ] || truncate -s 4M "$out/data.img"
     echo "built $out: system image $hash"
