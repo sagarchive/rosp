@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the kernel and a system disk into build/.
+# Build the kernel, a system disk and a phone image into build/.
 #
 #   tools/build.sh          build/release: the bundled apps
 #   tools/build.sh test     build/test: also the boot tests, which run instead
@@ -46,7 +46,13 @@ for mode in "${modes[@]}"; do
             "etc/tests=tests/boot/plan")
     fi
     hash=$(target/release/mkimage "kernel/target/$target/release/rosp-kernel" \
-        "$out/kernel.elf" "$out/system.img" "${files[@]}")
+        "$out/kernel.img" "$out/system.img" "${files[@]}")
+    # What Android bootloaders expect: compressed kernel, then device tree.
+    dtc -q -I dts -O dtb -o "$out/phone.dtb" phone/qcom-2015-2018.dts
+    gzip -9nc "$out/kernel.img" | cat - "$out/phone.dtb" > "$out/phone.kernel"
+    target/release/mkbootimg "$out/phone.kernel" "$out/system.img" \
+        lk2nd.pass-simplefb=autorefresh "$out/rosp-phone.img"
+    rm "$out/phone.dtb" "$out/phone.kernel"
     [ -e "$out/data.img" ] || truncate -s 4M "$out/data.img"
     echo "built $out: system image $hash"
 done

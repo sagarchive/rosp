@@ -13,10 +13,11 @@
 
 ## Boot
 
-1. QEMU loads the kernel, which enables the MMU and remaps itself: code is read-only, data is never executable, and the page below the kernel stack is unmapped.
-2. The kernel reads the device tree and starts the virtio devices it finds.
-3. It loads the system image from disk and compares its SHA-256 with the hash sealed into the kernel file by `tools/mkimage`. Any difference stops the boot.
-4. It starts `bin/system`, which verifies the bundled APKs, gives each a UID, and draws the launcher.
+1. The bootloader loads the kernel anywhere in RAM and passes the address of a device tree, as it would for Linux. QEMU and phone bootloaders both do this.
+2. The kernel reads the tree and maps only what it names. Code is read-only, data is never executable, and the page below the kernel stack is unmapped. RAM reserved for firmware is not mapped at all, because on a phone even a speculative access to it can reset the chip.
+3. It starts the devices it finds. If the bootloader left a screen on, the log appears there until the launcher takes over.
+4. It takes the system image from the bootloader or from disk, and compares its SHA-256 with the hash sealed into the kernel file by `tools/mkimage`. Any difference stops the boot.
+5. It starts `bin/system`, which verifies the bundled APKs, gives each a UID, and draws the launcher.
 
 Nothing verifies the kernel itself; that needs firmware support.
 

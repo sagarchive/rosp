@@ -5,11 +5,14 @@
 //! later; whoever makes that possible writes the result into its saved
 //! registers.
 
-use crate::arch::{Console, Frame, Gic, TIMER_IRQ, arm_timer, millis, power_off, wait};
+use crate::arch::{Console, Frame, Gic, arm_timer, millis, power_off, timer_interrupt, wait};
 use crate::log;
 use crate::mm::{self, Access, Space};
 use crate::net::Network;
-use crate::virtio::{block::Block, gpu::Gpu, input::Input, rng::Rng};
+use crate::random::Random;
+use crate::screen::Display;
+use crate::virtio::input::Input;
+use alloc::boxed::Box;
 use alloc::{
     collections::{BTreeMap, VecDeque},
     string::String,
@@ -23,7 +26,7 @@ use rosp_apk_format::zip::Zip;
 use rosp_kcore::{
     elf::Elf,
     frames::{Frames, PAGE},
-    log::Store,
+    log::{Disk, Store},
 };
 use smoltcp::socket::dns::QueryHandle;
 
@@ -82,11 +85,11 @@ pub struct Kernel {
     pub gic: Gic,
     /// The verified system image.
     pub image: Zip<'static>,
-    pub rng: Option<Rng>,
-    pub gpu: Option<Gpu>,
+    pub rng: Option<Random>,
+    pub display: Option<Display>,
     pub input: Option<Input>,
     pub net: Option<Network>,
-    pub data: Option<(Block, Store)>,
+    pub data: Option<(Box<dyn Disk>, Store)>,
     processes: BTreeMap<Pid, Process>,
     current: Pid,
     next_pid: Pid,
@@ -133,7 +136,7 @@ impl Kernel {
             gic,
             image,
             rng: None,
-            gpu: None,
+            display: None,
             input: None,
             net: None,
             data: None,
@@ -601,25 +604,26 @@ impl Kernel {
         }
         if is(Call::DisplayMap) {
             self.require_system()?;
-            let gpu = self.gpu.as_ref().ok_or(Error::NotFound)?;
+            let display = self.display.as_ref().ok_or(Error::NotFound)?;
             let p = self.processes.get_mut(&pid).ok_or(Error::Gone)?;
             if p.display {
                 return Err(Error::Invalid);
             }
             p.display = true;
-            for (i, page) in gpu.pages.iter().enumerate() {
+            for (i, page) in display.pages().iter().enumerate() {
                 let at = layout::DISPLAY + i as u64 * PAGE;
                 p.space
                     .map(&mut self.frames, at, *page, Access::Write, true)?;
             }
-            let info = [layout::DISPLAY, gpu.width as u64, gpu.height as u64];
+            let (width, height) = display.size();
+            let info = [layout::DISPLAY, width as u64, height as u64];
             self.write(a[0], bytes_of(&info))?;
             return done(0);
         }
         if is(Call::DisplayFlush) {
             self.require_system()?;
-            let gpu = self.gpu.as_mut().ok_or(Error::NotFound)?;
-            gpu.flush(
+            let display = self.display.as_mut().ok_or(Error::NotFound)?;
+            display.flush(
                 a[0].min(u32::MAX as u64) as u32,
                 a[1].min(u32::MAX as u64) as u32,
             );
@@ -711,7 +715,7 @@ impl Kernel {
             if store.usage(&uid.to_le_bytes()) + key.len() + value.len() > MAX_STORED {
                 return Err(Error::Busy);
             }
-            return if store.put(disk, &key, &value) {
+            return if store.put(&mut **disk, &key, &value) {
                 done(0)
             } else {
                 Err(Error::NoMemory)
@@ -787,7 +791,7 @@ impl Kernel {
     fn interrupts(&mut self) -> bool {
         let mut tick = false;
         while let Some(id) = self.gic.claim() {
-            if id == TIMER_IRQ {
+            if id == timer_interrupt() {
                 arm_timer(TICK_MS);
                 tick = true;
             }
@@ -801,8 +805,9 @@ impl Kernel {
             self.gic.complete(id);
         }
         let reports = self.input.as_mut().map(|i| i.poll()).unwrap_or_default();
-        if let Some(gpu) = &self.gpu {
-            let (w, h) = (gpu.width as u64, gpu.height as u64);
+        if let Some(display) = &self.display {
+            let (w, h) = display.size();
+            let (w, h) = (w as u64, h as u64);
             for r in reports {
                 let x = (r.x as u64 * (w - 1) / 65535) as u32;
                 let y = (r.y as u64 * (h - 1) / 65535) as u32;

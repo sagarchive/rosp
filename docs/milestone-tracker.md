@@ -1,6 +1,6 @@
 # Milestone tracker
 
-"Done" means the completion evidence exists as an automated test. Everything has been tested in QEMU only.
+"Done" means the completion evidence exists as an automated test. Everything has been tested in QEMU only, including the phone image.
 
 | Milestone | Status | What exists | What is missing |
 |-----------|--------|-------------|-----------------|
@@ -20,7 +20,7 @@
 | M13 System UI | Partial | Launcher, status bar, network panel | Settings, notifications, lock screen, keyboard |
 | M14 Android compatibility | Not started | | |
 | M15 Performance | Not started | | |
-| M16 Physical device | Not started | | |
+| M16 Physical device | Partial | [Image for eleven Snapdragon chips](phone.md), tested with a phone's memory layout in QEMU | A start on a real phone; touch, buttons, storage, radios |
 | M17 Rust kernel | Partial | User space runs without Linux, on one core | Multiple cores, power management, real drivers, Linux system calls |
 
 ## Suggested next steps
@@ -28,4 +28,5 @@
 1. **Threads** in the runtime. Nearly every real app needs them, and Android forbids network access on the main thread.
 2. **Intents, `SharedPreferences`, `ImageView`, `ScrollView`, `EditText`** and an on-screen keyboard.
 3. **Run open-source APKs** (F-Droid) and let their missing-class errors set the order of work.
-4. **Raspberry Pi 4 or 5** as the first physical board. Its documentation is public and it needs no vendor kernel, unlike any phone.
+4. **Start the phone image on a Moto G 2015**, then add its buttons and touch screen.
+5. **Decide on the generic system image route** in [phone.md](phone.md#routes-to-any-phone), which trades ROSP's kernel for working hardware.

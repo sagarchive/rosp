@@ -40,7 +40,7 @@ fn main(arg: &'static str) -> i32 {
         "hog" => hog(),
         "deep" => deep(1) as i32,
         // Each of these must end in a fault.
-        "read-kernel" => peek(0xFFFF_0000_4020_0000),
+        "read-kernel" => peek(KERNEL as usize),
         "read-null" => peek(0),
         "write-text" => {
             let at = main as *const () as *mut u32;
@@ -63,6 +63,10 @@ fn main(arg: &'static str) -> i32 {
         _ => 2,
     }
 }
+
+/// Where the kernel image is mapped. Its first page is always readable for the
+/// kernel, so only the protection from user space can stop these tests.
+const KERNEL: u64 = 0xFFFF_8000_0000_0000;
 
 fn peek(at: usize) -> i32 {
     // SAFETY: not safe; this load must fault.
@@ -99,7 +103,7 @@ fn call(call: Call, a: &[u64]) -> Result<u64, Error> {
 }
 
 fn isolation() -> i32 {
-    let kernel = 0xFFFF_0000_4020_0000u64;
+    let kernel = KERNEL;
     let name = "window";
     let (at, len) = (name.as_ptr() as u64, name.len() as u64);
 
@@ -251,6 +255,8 @@ fn fuzz() -> i32 {
             0 => next(),
             1 => next() % 16,
             2 => base + next() % (32 << 10),
+            // The kernel's own memory: its image, and RAM as it sees it.
+            3 if next() % 2 == 0 => KERNEL + next() % (5 << 20),
             3 => 0xFFFF_0000_4000_0000 | (next() % (1 << 30)),
             4 => next() % 5000,
             _ => layout::STACK_TOP - next() % 0x4000,

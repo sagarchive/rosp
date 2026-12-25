@@ -1,53 +1,135 @@
-// Entry with the MMU off. Builds a boot map (identity plus high half, 1 GiB
-// blocks), enables the MMU and jumps to Rust in the high half.
+// Entry with the MMU off, as the Linux arm64 boot protocol describes: x0 is the
+// physical address of the device tree, and the image is loaded at any multiple
+// of 2 MiB. Every phone bootloader and QEMU's `-kernel` can start this.
+.equ DEVICE, 0x0060000000000401  // block: device memory, never executable
+.equ NORMAL, 0x0040000000000705  // block: write-back, kernel only
+
 .section .text.boot, "ax"
 .global _start
 _start:
+    b       1f
+    .long   0
+    .quad   0                       // offset from the 2 MiB boundary
+    .quad   __image_size
+    .quad   0xa                     // little-endian, 4 KiB pages, anywhere in RAM
+    .quad   0, 0, 0
+    .ascii  "ARM\x64"
+    .long   0
+1:
     msr     daifset, #0xf
+    mov     x20, x0
     // Run on the first core only.
     mrs     x1, mpidr_el1
     and     x1, x1, #0xff
     cbnz    x1, halt
+    // The state of SCTLR_EL1 is unknown: set every bit, MMU and caches off.
+    ldr     x1, =0x30d50818
     // Drop from EL2 if the firmware left us there.
-    mrs     x1, CurrentEL
-    cmp     x1, #(2 << 2)
-    b.ne    1f
+    mrs     x2, CurrentEL
+    cmp     x2, #(2 << 2)
+    b.eq    2f
+    msr     sctlr_el1, x1
+    isb
+    b       3f
+2:  msr     sctlr_el1, x1
     mov     x1, #(1 << 31)          // EL1 is AArch64
     msr     hcr_el2, x1
     mov     x1, #3                  // EL1 may use the timers
     msr     cnthctl_el2, x1
     msr     cntvoff_el2, xzr
-    mov     x1, #0x3c5              // EL1h, interrupts masked
+    mov     x1, #0x33ff             // no traps to EL2
+    msr     cptr_el2, x1
+    msr     hstr_el2, xzr
+    msr     vttbr_el2, xzr
+    mrs     x1, midr_el1
+    msr     vpidr_el2, x1
+    mrs     x1, mpidr_el1
+    msr     vmpidr_el2, x1
+    mrs     x1, id_aa64pfr0_el1     // GICv3: let EL1 use its registers
+    ubfx    x1, x1, #24, #4
+    cbz     x1, 4f
+    mov     x1, #0xf
+    msr     S3_4_C12_C9_5, x1       // ICC_SRE_EL2
+    isb
+    msr     S3_4_C12_C11_0, xzr     // ICH_HCR_EL2
+4:  mov     x1, #0x3c5              // EL1h, interrupts masked
     msr     spsr_el2, x1
-    adr     x1, 1f
+    adr     x1, 3f
     msr     elr_el2, x1
     eret
-1:
+3:
     adrp    x1, __bss_start
     add     x1, x1, :lo12:__bss_start
     adrp    x2, __bss_end
     add     x2, x2, :lo12:__bss_end
-2:  cmp     x1, x2
-    b.hs    3f
+1:  cmp     x1, x2
+    b.hs    2f
     stp     xzr, xzr, [x1], #16
-    b       2b
-3:
-    adrp    x1, boot_l0
-    adrp    x2, boot_l1
-    orr     x3, x2, #3
-    str     x3, [x1]
-    ldr     x3, =0x0060000000000401 // 0..1 GiB: device, never executable
-    str     x3, [x2]
-    ldr     x3, =0x0040000040000705 // RAM: normal, inner shareable, not user
-    mov     x4, #1
-    mov     x5, #0x40000000
-4:  str     x3, [x2, x4, lsl #3]
+    b       1b
+2:
+    // The whole map starts as device memory, which the CPU never reads ahead
+    // from: some RAM belongs to firmware, and touching it resets the phone.
+    adrp    x0, boot_linear         // 1 GiB blocks: the first 64 GiB
+    ldr     x3, =DEVICE
+    mov     x5, #(1 << 30)
+    mov     x4, #0
+1:  str     x3, [x0, x4, lsl #3]
     add     x3, x3, x5
     add     x4, x4, #1
-    cmp     x4, #5
-    b.ne    4b
+    cmp     x4, #64
+    b.ne    1b
 
-    mov     x3, #0xff00             // attribute 0 device, 1 write-back
+    adrp    x21, _start             // where this image is
+    lsr     x5, x21, #30
+    adrp    x1, boot_near           // 2 MiB blocks: the GiB around the image
+    orr     x3, x1, #3
+    str     x3, [x0, x5, lsl #3]
+    ldr     x3, =DEVICE
+    orr     x3, x3, x5, lsl #30
+    mov     x4, #0
+1:  str     x3, [x1, x4, lsl #3]
+    add     x3, x3, #(1 << 21)
+    add     x4, x4, #1
+    cmp     x4, #512
+    b.ne    1b
+
+    adrp    x2, boot_image          // and the image itself, twice
+    ldr     x3, =NORMAL
+    orr     x3, x3, x21
+    ubfx    x4, x21, #21, #9
+    add     x1, x1, x4, lsl #3
+    ldr     x4, =__image_size
+1:  str     x3, [x1], #8
+    str     x3, [x2], #8
+    add     x3, x3, #(1 << 21)
+    subs    x4, x4, #(1 << 21)
+    b.hi    1b
+
+    adrp    x1, boot_l0
+    orr     x3, x0, #3
+    str     x3, [x1]                // physical memory, at its own address and at mm::OFFSET
+    adrp    x2, boot_image
+    adrp    x3, boot_image_l1
+    orr     x2, x2, #3
+    str     x2, [x3]
+    orr     x3, x3, #3
+    str     x3, [x1, #(256 * 8)]    // mm::IMAGE
+
+    // Those writes went past the caches: drop anything stale in them.
+    dsb     sy
+    mrs     x3, ctr_el0
+    ubfx    x3, x3, #16, #4
+    mov     x4, #4
+    lsl     x3, x4, x3
+    adrp    x2, __bss_start
+    adrp    x4, __image_end
+1:  dc      ivac, x2
+    add     x2, x2, x3
+    cmp     x2, x4
+    b.lo    1b
+    dsb     sy
+
+    ldr     x3, =0x44ff00           // 0 device, 1 write-back, 2 uncached
     msr     mair_el1, x3
     ldr     x3, =0x00000010b5103510 // 48-bit both halves, 4 KiB, 16-bit ASID
     mrs     x4, id_aa64mmfr0_el1
@@ -61,6 +143,7 @@ _start:
     msr     ttbr1_el1, x1
     dsb     sy
     tlbi    vmalle1
+    ic      iallu
     dsb     sy
     isb
     mrs     x3, sctlr_el1
@@ -76,6 +159,8 @@ high:
     ldr     x3, =vectors
     msr     vbar_el1, x3
     isb
+    mov     x0, x20
+    mov     x1, x21
     bl      kernel_main
     // Enter the first process.
     ldr     x3, =__stack_top
@@ -157,4 +242,7 @@ restore:
 .bss
 .balign 4096
 boot_l0: .skip 4096
-boot_l1: .skip 4096
+boot_linear: .skip 4096
+boot_near: .skip 4096
+boot_image_l1: .skip 4096
+boot_image: .skip 4096

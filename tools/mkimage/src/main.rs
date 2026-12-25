@@ -1,7 +1,8 @@
 //! Build a ROSP system disk: one header sector, then an uncompressed ZIP.
 //!
-//! Usage: `mkimage <kernel> <sealed kernel> <output> <name>=<file>...`. Writes a
-//! copy of the kernel that will run only this image.
+//! Usage: `mkimage <kernel> <sealed kernel> <output> <name>=<file>...`. Also
+//! turns the kernel from an ELF file into the memory image bootloaders load,
+//! made to run only this system image.
 
 use rosp_apk_format::{sign::sha256, zip::crc32};
 use std::{env, fs, process::exit};
@@ -76,6 +77,7 @@ fn main() {
     disk.resize(disk.len().next_multiple_of(SECTOR), 0);
     let done = fs::read(&kernel)
         .map_err(|e| e.to_string())
+        .and_then(|k| flatten(&k).ok_or("the kernel is not an ELF file".into()))
         .and_then(|k| seal(k, &hash).ok_or("no seal in the kernel".into()))
         .and_then(|k| fs::write(&sealed, k).map_err(|e| e.to_string()))
         .and_then(|()| fs::write(&output, disk).map_err(|e| e.to_string()));
@@ -85,6 +87,33 @@ fn main() {
     }
     let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
     println!("{hex}");
+}
+
+/// The bytes of an ELF file as they lie in memory, from the first segment to the
+/// last initialized byte.
+fn flatten(elf: &[u8]) -> Option<Vec<u8>> {
+    let half = |at: usize| Some(u16::from_le_bytes(elf.get(at..at + 2)?.try_into().ok()?) as usize);
+    let word = |at: usize| Some(u64::from_le_bytes(elf.get(at..at + 8)?.try_into().ok()?));
+    if elf.get(..5)? != b"\x7fELF\x02" {
+        return None;
+    }
+    let (table, size, count) = (word(32)? as usize, half(54)?, half(56)?);
+    let mut segments = Vec::new();
+    for at in (0..count).map(|i| table + i * size) {
+        let (offset, filled) = (word(at + 8)? as usize, word(at + 32)? as usize);
+        if half(at)? == 1 && filled > 0 {
+            let data = elf.get(offset..offset.checked_add(filled)?)?;
+            segments.push((word(at + 16)?, data));
+        }
+    }
+    let base = segments.iter().map(|s| s.0).min()?;
+    let mut out = Vec::new();
+    for (address, data) in segments {
+        let at = (address - base) as usize;
+        out.resize(out.len().max(at + data.len()), 0);
+        out[at..at + data.len()].copy_from_slice(data);
+    }
+    Some(out)
 }
 
 /// Write the image hash after the kernel's marker, which must occur once.
@@ -112,6 +141,29 @@ mod tests {
         assert_eq!(sealed, [&b"code"[..], MARKER, &[7; 32], b"rest"].concat());
         assert_eq!(seal([&kernel[..], &kernel].concat(), &[7; 32]), None);
         assert_eq!(seal(b"nothing".to_vec(), &[7; 32]), None);
+    }
+
+    #[test]
+    fn flattens_segments_in_place() {
+        let segment = |address: u64, offset: u64, size: u64| {
+            let mut s = vec![1, 0, 0, 0, 5, 0, 0, 0];
+            for v in [offset, address, address, size, size + 9, 0x1000] {
+                s.extend(v.to_le_bytes());
+            }
+            s
+        };
+        let mut elf = b"\x7fELF\x02".to_vec();
+        elf.resize(32, 0);
+        elf.extend(64u64.to_le_bytes());
+        elf.resize(54, 0);
+        elf.extend([56, 0, 2, 0]);
+        elf.resize(64, 0);
+        elf.extend(segment(0xFFFF_8000_0000_0008, 178, 2)); // out of order
+        elf.extend(segment(0xFFFF_8000_0000_0000, 176, 2));
+        elf.extend(b"abcd");
+        assert_eq!(flatten(&elf).unwrap(), b"ab\0\0\0\0\0\0cd");
+        assert_eq!(flatten(&elf[..179]), None);
+        assert_eq!(flatten(b"text"), None);
     }
 
     use rosp_apk_format::zip::Zip;

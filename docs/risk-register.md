@@ -3,7 +3,7 @@
 | # | Risk | Impact | Response |
 |---|------|--------|----------|
 | R1 | Android's API is enormous, and most apps use much more of it than ROSP has | Few real apps run | Choose APIs by measuring real APKs. Keep failures explicit |
-| R2 | Phone hardware needs vendor firmware and undocumented GPU, modem and camera drivers | No phone support | Start with a documented board. Consider Linux as a driver host for phones |
+| R2 | Phone hardware needs vendor firmware and undocumented GPU, modem and camera drivers | No phone support | The kernel uses only what every phone shares, and the screen the bootloader leaves on. Consider Linux as a driver host for the rest |
 | R3 | Popular apps need Google Play Services | They will not run | Out of scope by decision. State it plainly to users |
 | R4 | Native libraries expect Linux system calls and Bionic | Most games and many apps fail | M8. The kernel needs a Linux-compatible call layer |
 | R5 | The kernel is new and has had no outside review | Undiscovered sandbox escapes | Fuzzing and isolation tests in CI. Do not store real data on ROSP |

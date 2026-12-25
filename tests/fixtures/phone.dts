@@ -1,0 +1,85 @@
+// What a phone's bootloader hands over, reduced to the parts that differ from
+// the emulator. Rebuild: dtc -I dts -O dtb -o phone.dtb phone.dts
+/dts-v1/;
+/memreserve/ 0x80001000 0x1000;
+
+/ {
+	model = "Test phone";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0 0x80000000 0 0x40000000>, <0 0 0 0>, <0 0xc0000000 0 0x30000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		firmware@86000000 {
+			reg = <0 0x86000000 0 0x300000>;
+			no-map;
+		};
+		unused@87000000 {
+			reg = <0 0x87000000 0 0x300000>;
+			status = "disabled";
+		};
+	};
+
+	psci {
+		compatible = "arm,psci-1.0";
+		method = "smc";
+	};
+
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupts = <1 2 0xf08>, <1 3 0xf08>, <1 4 0xf08>, <1 1 0xf08>;
+		clock-frequency = <19200000>;
+	};
+
+	soc@0 {
+		compatible = "simple-bus";
+		reg = <0 0 0 1>;
+		ranges = <0 0 0x10000000 0x10000000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		restart@4ab000 {
+			reg = <0x4ab000 4>;
+			compatible = "qcom,pshold";
+		};
+		i2c@78b6000 {
+			compatible = "test,i2c";
+			reg = <0x78b6000 0x500>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			touch@20 {
+				compatible = "test,touch";
+				reg = <0x20>;
+			};
+		};
+		off@1000 {
+			compatible = "test,disabled";
+			reg = <0x1000 4>;
+			status = "disabled";
+		};
+	};
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		linux,initrd-start = <0x82000000>;
+		linux,initrd-end = <0x82100000>;
+		rng-seed = [01 02 03 04];
+		framebuffer@83200000 {
+			compatible = "simple-framebuffer";
+			reg = <0 0x83200000 0 0x2a3000>;
+			width = <720>;
+			height = <1280>;
+			stride = <2160>;
+			format = "r8g8b8";
+		};
+	};
+};

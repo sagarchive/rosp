@@ -42,7 +42,7 @@ class Machine:
         system = system or os.path.join(self.build, "system.img")
         self.qemu = subprocess.Popen(
             ["qemu-system-aarch64", "-M", "virt", "-cpu", self.cpu, "-m", "1G",
-             "-kernel", os.path.join(self.build, "kernel.elf"),
+             "-kernel", os.path.join(self.build, "kernel.img"),
              "-global", "virtio-mmio.force-legacy=false",
              "-display", "none", "-monitor", "none", "-serial", "file:" + self.log,
              "-qmp", f"unix:{qmp},server,nowait",

@@ -9,3 +9,5 @@ pub mod elf;
 pub mod fdt;
 pub mod frames;
 pub mod log;
+pub mod pixel;
+pub mod ram;

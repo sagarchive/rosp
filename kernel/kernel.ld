@@ -1,7 +1,5 @@
-/* Linked in the high half; loaded at 0x40200000. */
-OFFSET = 0xFFFF000000000000;
-ENTRY(_start_physical)
-_start_physical = _start - OFFSET;
+/* Linked in the high half and loaded at any multiple of 2 MiB; see boot.s. */
+ENTRY(_start)
 
 PHDRS {
     text PT_LOAD FLAGS(5);
@@ -10,23 +8,26 @@ PHDRS {
 }
 
 SECTIONS {
-    . = OFFSET + 0x40200000;
+    . = 0xFFFF800000000000;
     __image_start = .;
-    .text : AT(ADDR(.text) - OFFSET) { *(.text.boot) *(.text .text.*) } :text
+    .text : { *(.text.boot) *(.text .text.*) } :text
     . = ALIGN(4096);
     __text_end = .;
-    .rodata : AT(ADDR(.rodata) - OFFSET) { *(.rodata .rodata.*) } :rodata
+    .rodata : { *(.rodata .rodata.*) } :rodata
     . = ALIGN(4096);
     __rodata_end = .;
-    .data : AT(ADDR(.data) - OFFSET) { *(.data .data.*) } :data
-    .bss (NOLOAD) : AT(ADDR(.bss) - OFFSET) {
-        . = ALIGN(16);
+    .data : { *(.data .data.*) } :data
+    .bss (NOLOAD) : ALIGN(4096) {
         __bss_start = .;
         *(.bss .bss.*) *(COMMON)
         . = ALIGN(16);
         __bss_end = .;
-        /* An unmapped page below the stack turns an overflow into a fault. */
+        /* Not cleared: memory for reading the device tree. */
         . = ALIGN(4096);
+        __early_heap = .;
+        . += 0x400000;
+        __early_heap_end = .;
+        /* An unmapped page below the stack turns an overflow into a fault. */
         __guard = .;
         . += 4096;
         . += 0x20000;
@@ -34,5 +35,6 @@ SECTIONS {
     } :data
     . = ALIGN(4096);
     __image_end = .;
+    __image_size = __image_end - __image_start;
     /DISCARD/ : { *(.eh_frame*) *(.comment) *(.note*) }
 }

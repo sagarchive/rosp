@@ -45,16 +45,17 @@ jobs:
       # Slow downloads run while the build uses the CPU.
       - name: tools and images
         run: |
-          (sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-arm ipxe-qemu &&
+          (sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-arm ipxe-qemu device-tree-compiler &&
             pip install --break-system-packages bumble==0.0.236) > tools.log 2>&1 & tools=$!
           rustup component add rustfmt clippy
           rustup target add aarch64-unknown-none-softfloat
           (cd kernel && cargo fmt -- --check && cargo clippy --release --locked -- -D warnings)
           (cd user && cargo fmt --all -- --check && cargo clippy --release --locked -- -D warnings)
-          tools/build.sh all
           wait $tools || { cat tools.log; exit 1; }
+          tools/build.sh all
       - run: tests/boot/boot.py test
       - run: tests/boot/boot.py ui build/screenshots
+      - run: tests/boot/phone.py build/screenshots
       - uses: actions/upload-artifact@v4
         if: always()
         with:

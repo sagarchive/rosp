@@ -1,0 +1,75 @@
+// Hardware description for phones with a Snapdragon 410, 412, 415, 425, 430,
+// 450, 615, 616, 625, 626 or 632, for the lk2nd bootloader.
+//
+// These chips keep everything the kernel needs at the same addresses, so one
+// description fits every phone that has one. lk2nd fills in what differs: the
+// size of the RAM, the screen, and where it loaded the system image.
+//
+// Addresses are from the chip descriptions in Linux (msm8916, msm8917, msm8937,
+// msm8939, msm8953). `reserved-memory` is the union of what they reserve.
+/dts-v1/;
+
+/ {
+	model = "Snapdragon 4xx/6xx phone";
+	compatible = "qcom,msm8916", "qcom,msm8953";
+	#address-cells = <2>;
+	#size-cells = <2>;
+	interrupt-parent = <&gic>;
+
+	chosen { };
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0 0x80000000 0 0>; // from the bootloader
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		// Loaded into the graphics processor on msm8953.
+		graphics@81800000 {
+			reg = <0 0x81800000 0 0x2000>;
+			no-map;
+		};
+		// TrustZone, hypervisor, modem, audio, Wi-Fi and video firmware.
+		firmware@84a00000 {
+			reg = <0 0x84a00000 0 0xe600000>;
+			no-map;
+		};
+		// More than the kernel needs, and some of it belongs to the modem.
+		unused@b0000000 {
+			reg = <0 0xb0000000 0x1 0x50000000>;
+			no-map;
+		};
+	};
+
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupts = <1 2 0xf08>, <1 3 0xf08>, <1 4 0xf08>, <1 1 0xf08>;
+		clock-frequency = <19200000>;
+	};
+
+	soc@0 {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges = <0 0 0 0xffffffff>;
+
+		restart@4ab000 {
+			compatible = "qcom,pshold";
+			reg = <0x4ab000 4>;
+		};
+		gic: interrupt-controller@b000000 {
+			compatible = "qcom,msm-qgic2";
+			reg = <0xb000000 0x1000>, <0xb002000 0x1000>;
+			interrupt-controller;
+			#interrupt-cells = <3>;
+		};
+		watchdog@b017000 {
+			compatible = "qcom,kpss-wdt";
+			reg = <0xb017000 0x1000>;
+		};
+	};
+};

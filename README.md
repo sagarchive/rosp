@@ -2,13 +2,13 @@
 
 An operating system written in Rust that runs unmodified Android APKs, with its own kernel, runtime and framework. No Linux and no ART.
 
-As an operating system it boots only in QEMU. On phones, its runtime and launcher can run [as an ordinary app](#on-an-android-phone). Either way, it runs only apps that stay within the small part of Android listed in the [compatibility matrix](docs/compatibility-matrix.md).
+As an operating system it boots in QEMU. There is an [image for some Snapdragon phones](docs/phone.md) that has not been tried on a real one yet. On other phones, its runtime and launcher can run [as an ordinary app](#on-an-android-phone). Either way, it runs only apps that stay within the small part of Android listed in the [compatibility matrix](docs/compatibility-matrix.md).
 
 ![Launcher, two apps and the network panel](docs/images/screens.png)
 
 ## What works
 
-- **Kernel** for AArch64: memory protection, preemptive processes, IPC, shared memory, and virtio drivers for disk, network, display, pointer and entropy.
+- **Kernel** for AArch64: memory protection, preemptive processes, IPC, shared memory, and virtio drivers for disk, network, display, pointer and entropy. It finds its hardware in the device tree, supports GICv2 and GICv3, and can draw on a screen the bootloader turned on.
 - **Apps**: each APK's signature is verified (v2 or v3), then it runs in its own process under its own UID.
 - **DEX runtime**: verifier, interpreter, garbage collector and a core library. Its output is compared line by line with a stock JVM.
 - **Framework**: activities, XML layouts, text, buttons, click handlers and timers.
@@ -17,7 +17,7 @@ As an operating system it boots only in QEMU. On phones, its runtime and launche
 
 ## Build and run
 
-Needs Rust (the version is pinned in `rust-toolchain.toml`) and QEMU.
+Needs Rust (the version is pinned in `rust-toolchain.toml`), QEMU and `dtc` (the device tree compiler).
 
 ```sh
 rustup target add aarch64-unknown-none-softfloat
@@ -42,6 +42,7 @@ cargo test --workspace             # host tests
 tools/build.sh test
 tests/boot/boot.py test            # boots and tests from inside; needs `pip install bumble`
 tests/boot/boot.py ui screenshots  # boots and taps through the interface
+tests/boot/phone.py screenshots    # starts the phone image the way a phone does
 tests/radio/wifi.sh                # checks WPA2 with aircrack-ng
 tests/android/test.sh              # checks the Android app without a phone
 ```
@@ -53,6 +54,7 @@ CI runs all of these on every push.
 | Path | Contents |
 |------|----------|
 | `kernel` | Kernel: boot, memory, scheduling, system calls, drivers |
+| `phone` | Hardware description for the phone image |
 | `user` | Programs that run on it: system server, app host, tests |
 | `crates/abi` | System-call interface shared by both |
 | `crates/kcore` | Kernel logic that is testable on the host |
@@ -67,6 +69,7 @@ CI runs all of these on every push.
 
 ## Documentation
 
+- [ROSP on a phone](docs/phone.md)
 - [Architecture](docs/architecture.md)
 - [Compatibility matrix](docs/compatibility-matrix.md)
 - [Milestone tracker](docs/milestone-tracker.md)

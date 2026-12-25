@@ -28,12 +28,12 @@ Every subsystem in the project scope, checked against the code on 25 December 20
 | Package manager | Partial | Verifies and pins signers. Bundled apps only |
 | Application runtime | Partial | No threads, JIT or reflection |
 | System UI | Partial | Launcher, status bar, network panel |
-| Kernel | Partial | Runs on QEMU `virt`, one core |
+| Kernel | Partial | Finds its hardware in the device tree. One core. Tested only in QEMU |
 
 ## Running on phones
 
 | Route | Status |
 |-------|--------|
 | As an app on 64-bit ARM Android 7 or newer | Works in tests; see `android/`. Uses ROSP's runtime, framework and launcher. Android provides the kernel, display and touch |
-| Replacing Android on "any phone" | Not possible. Each model needs its own drivers, many undocumented, and an unlockable bootloader |
-| Replacing the OS on one documented board | Not started. The realistic first hardware target |
+| [As the operating system](phone.md) on some Snapdragon phones | Starts in QEMU with a phone's memory layout, and shows the launcher. Not tried on a real phone. No touch yet |
+| Replacing Android on "any phone" | Not possible with ROSP's kernel: touch, radios and power differ between models. See the [other routes](phone.md#routes-to-any-phone) |

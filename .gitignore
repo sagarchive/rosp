@@ -6,3 +6,4 @@ target/
 /rosp-master-specification.md
 /docs/MILESTONES.md
 /build/
+__pycache__/

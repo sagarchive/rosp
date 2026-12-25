@@ -4,12 +4,15 @@ use crate::arch::barrier;
 use crate::sysreg;
 use alloc::vec::Vec;
 use core::arch::asm;
+use core::sync::atomic::{AtomicU64, Ordering};
 use linked_list_allocator::Heap;
 use rosp_abi::{Error, layout};
 use rosp_kcore::frames::{Frames, PAGE};
 
 /// Physical memory is mapped at this offset.
 const OFFSET: u64 = 0xFFFF_0000_0000_0000;
+/// The kernel image is mapped here, wherever the bootloader put it.
+const IMAGE: u64 = 0xFFFF_8000_0000_0000;
 /// Addresses below this belong to user space.
 const USER_END: u64 = 1 << 47;
 
@@ -17,6 +20,7 @@ const VALID: u64 = 1;
 const TABLE: u64 = 0b11;
 const NORMAL: u64 = 1 << 2 | 3 << 8 | 1 << 10; // write-back, shareable, accessed
 const DEVICE: u64 = 1 << 10;
+const UNCACHED: u64 = 2 << 2 | 3 << 8 | 1 << 10;
 const USER: u64 = 1 << 6;
 const READ_ONLY: u64 = 1 << 7;
 const NOT_GLOBAL: u64 = 1 << 11;
@@ -31,16 +35,25 @@ pub fn virt(physical: u64) -> *mut u8 {
     (physical + OFFSET) as *mut u8
 }
 
+/// Physical address of the kernel image.
+static LOADED: AtomicU64 = AtomicU64::new(0);
+
 /// Physical address of kernel memory.
 pub fn phys<T: ?Sized>(at: *const T) -> u64 {
-    at as *const u8 as u64 - OFFSET
+    let at = at as *const u8 as u64;
+    match at.checked_sub(IMAGE) {
+        Some(offset) => LOADED.load(Ordering::Relaxed) + offset,
+        None => at - OFFSET,
+    }
 }
 
 // ---- kernel heap ----
 
-struct Allocator(core::cell::UnsafeCell<Heap>);
+/// A small heap inside the image, for reading the device tree, and the real
+/// one in RAM the tree described.
+struct Allocator(core::cell::UnsafeCell<[Heap; 2]>);
 
-// SAFETY: the kernel runs on one core with interrupts masked, so the heap is
+// SAFETY: the kernel runs on one core with interrupts masked, so the heaps are
 // never entered twice.
 unsafe impl Sync for Allocator {}
 
@@ -48,27 +61,43 @@ unsafe impl Sync for Allocator {}
 unsafe impl core::alloc::GlobalAlloc for Allocator {
     unsafe fn alloc(&self, layout: core::alloc::Layout) -> *mut u8 {
         // SAFETY: exclusive, see `Sync` above.
-        let heap = unsafe { &mut *self.0.get() };
-        heap.allocate_first_fit(layout)
+        let [early, main] = unsafe { &mut *self.0.get() };
+        main.allocate_first_fit(layout)
+            .or_else(|()| early.allocate_first_fit(layout))
             .map_or(core::ptr::null_mut(), |p| p.as_ptr())
     }
 
     unsafe fn dealloc(&self, at: *mut u8, layout: core::alloc::Layout) {
-        if let Some(at) = core::ptr::NonNull::new(at) {
-            // SAFETY: exclusive, and the caller passes what `alloc` returned.
-            unsafe { (*self.0.get()).deallocate(at, layout) }
+        if let Some(pointer) = core::ptr::NonNull::new(at) {
+            // SAFETY: exclusive, as above.
+            let [early, main] = unsafe { &mut *self.0.get() };
+            let heap = if at as u64 >= IMAGE { early } else { main };
+            // SAFETY: the caller passes what `alloc` returned, and only the
+            // early heap is inside the image.
+            unsafe { heap.deallocate(pointer, layout) }
         }
     }
 }
 
 #[global_allocator]
-static HEAP: Allocator = Allocator(core::cell::UnsafeCell::new(Heap::empty()));
+static HEAP: Allocator = Allocator(core::cell::UnsafeCell::new([Heap::empty(), Heap::empty()]));
+
+/// Note where the kernel is, and make its small heap usable.
+///
+/// # Safety
+/// Call once, before anything else in this module.
+pub unsafe fn start(loaded: u64) {
+    LOADED.store(loaded, Ordering::Relaxed);
+    let (at, end) = (&raw const __early_heap, &raw const __early_heap_end);
+    // SAFETY: the linker script sets this memory aside for the early heap.
+    unsafe { (*HEAP.0.get())[0].init(at.cast_mut(), end as usize - at as usize) };
+}
 
 /// # Safety
-/// Call once, before any allocation, with RAM nothing else uses.
-pub unsafe fn init_heap(physical: u64, size: usize) {
+/// Call once, after [`map_kernel`], with mapped RAM that nothing else uses.
+pub unsafe fn init_heap(physical: u64, size: u64) {
     // SAFETY: guaranteed by the caller.
-    unsafe { (*HEAP.0.get()).init(virt(physical), size) }
+    unsafe { (*HEAP.0.get())[1].init(virt(physical), size as usize) }
 }
 
 // ---- page tables ----
@@ -117,45 +146,82 @@ unsafe extern "C" {
     static __image_start: u8;
     static __text_end: u8;
     static __rodata_end: u8;
+    static __early_heap: u8;
+    static __early_heap_end: u8;
     static __guard: u8;
     static __image_end: u8;
 }
 
-/// Replace the boot map: code is read-only, everything else is never
-/// executable, and the page below the kernel stack is unmapped.
-pub fn map_kernel(frames: &mut Frames, ram: (u64, u64)) -> Result<(), Error> {
-    const BLOCK: u64 = 2 << 20;
+/// `(address, size)` of the memory the kernel image occupies.
+pub fn image() -> (u64, u64) {
+    let [start, end] = [&raw const __image_start, &raw const __image_end].map(phys);
+    (start, end - start)
+}
+
+/// Physical ranges the kernel needs, as `(address, size)`.
+pub struct Layout<'a> {
+    /// RAM for general use.
+    pub ram: &'a [(u64, u64)],
+    /// End of the device registers, which start at 0.
+    pub devices: u64,
+    /// The file loaded with the kernel.
+    pub initrd: Option<(u64, u64)>,
+    pub screen: Option<(u64, u64)>,
+}
+
+/// Replace the boot map with one that has only what `layout` names: code is
+/// read-only, everything else is never executable, and the page below the
+/// kernel stack is unmapped. RAM that belongs to firmware is not mapped, so
+/// that the CPU never touches it, not even speculatively.
+pub fn map_kernel(frames: &mut Frames, layout: &Layout) -> Result<(), Error> {
     let root = zeroed(frames)?;
-    // First GiB: devices.
-    *slot(root, 0, 1, frames)? = DEVICE | PXN | UXN | VALID;
+    let mut map = |start: u64, end: u64, flags: u64| {
+        let mut at = start & !(PAGE - 1);
+        while at < end {
+            // The largest block that fits: 1 GiB, 2 MiB or a page.
+            let level = (1..3)
+                .find(|level| {
+                    let size = PAGE << (9 * (3 - level));
+                    at.is_multiple_of(size) && end - at >= size
+                })
+                .unwrap_or(3);
+            let kind = if level == 3 { TABLE } else { VALID };
+            *slot(root, at, level, frames)? = at | flags | PXN | UXN | kind;
+            at += PAGE << (9 * (3 - level));
+        }
+        Ok(())
+    };
+    map(0, layout.devices, DEVICE)?;
+    for (at, size) in layout.ram {
+        map(*at, at + size, NORMAL)?;
+    }
+    if let Some((at, size)) = layout.initrd {
+        map(at, at + size, NORMAL | READ_ONLY)?;
+    }
+    if let Some((at, size)) = layout.screen {
+        map(at, at + size, UNCACHED)?;
+    }
     let bounds = [
-        &raw const __image_start,
         &raw const __text_end,
         &raw const __rodata_end,
         &raw const __guard,
-        &raw const __image_end,
     ];
-    let [start, text, rodata, guard, end] = bounds.map(phys);
-    for block in (ram.0..ram.0 + ram.1).step_by(BLOCK as usize) {
-        if block + BLOCK <= start || block >= end {
-            *slot(root, block, 2, frames)? = block | NORMAL | PXN | UXN | VALID;
-            continue;
-        }
-        for page in (block..block + BLOCK).step_by(PAGE as usize) {
-            let flags = match page {
-                p if p == guard => continue,
-                p if (start..text).contains(&p) => READ_ONLY | UXN,
-                p if (text..rodata).contains(&p) => READ_ONLY | PXN | UXN,
-                _ => PXN | UXN,
-            };
-            *slot(root, page, 3, frames)? = page | NORMAL | flags | TABLE;
-        }
+    let [text, rodata, guard] = bounds.map(phys);
+    let (start, size) = image();
+    for page in (start..start + size).step_by(PAGE as usize) {
+        let flags = match page {
+            p if p == guard => continue,
+            p if p < text => READ_ONLY | UXN,
+            p if p < rodata => READ_ONLY | PXN | UXN,
+            _ => PXN | UXN,
+        };
+        *slot(root, IMAGE + page - start, 3, frames)? = page | NORMAL | flags | TABLE;
     }
     let empty = zeroed(frames)?;
     barrier();
     sysreg!("ttbr0_el1" = empty);
     sysreg!("ttbr1_el1" = root);
-    // SAFETY: the new map covers the running code, stack and heap at the same
+    // SAFETY: the new map covers the running code and stack at the same
     // addresses.
     unsafe { asm!("tlbi vmalle1", "dsb sy", "isb", options(nostack)) };
     // Refuse to execute anything writable, whatever the tables say.

@@ -10,7 +10,7 @@ case ${ROSP_ACCEL:-$(uname -s)-$(uname -m)} in
 Darwin-arm64) accel=(-accel hvf "${accel[@]}") ;;
 Linux-aarch64) [ -w /dev/kvm ] && accel=(-accel kvm "${accel[@]}") ;;
 esac
-exec qemu-system-aarch64 -M virt "${accel[@]}" -cpu max -m 1G -kernel kernel.elf \
+exec qemu-system-aarch64 -M virt "${accel[@]}" -cpu max -m 1G -kernel kernel.img \
     -global virtio-mmio.force-legacy=false -serial mon:stdio \
     -drive if=none,format=raw,readonly=on,id=system,file=system.img \
     -device virtio-blk-device,drive=system,serial=rosp-system \

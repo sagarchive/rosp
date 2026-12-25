@@ -21,6 +21,34 @@ pub trait Disk {
     fn write(&mut self, sector: u64, buf: &[u8]) -> bool;
 }
 
+/// A disk that lasts until the machine is turned off, for machines without one
+/// the kernel may write to.
+pub struct RamDisk(pub Vec<u8>);
+
+impl Disk for RamDisk {
+    fn sectors(&self) -> u64 {
+        (self.0.len() / SECTOR) as u64
+    }
+
+    fn read(&mut self, sector: u64, buf: &mut [u8]) -> bool {
+        let at = sector as usize * SECTOR;
+        let Some(data) = self.0.get(at..at + buf.len()) else {
+            return false;
+        };
+        buf.copy_from_slice(data);
+        true
+    }
+
+    fn write(&mut self, sector: u64, buf: &[u8]) -> bool {
+        let at = sector as usize * SECTOR;
+        let Some(data) = self.0.get_mut(at..at + buf.len()) else {
+            return false;
+        };
+        data.copy_from_slice(buf);
+        true
+    }
+}
+
 pub struct Store {
     values: BTreeMap<Vec<u8>, Vec<u8>>,
     /// Which half is live, and the next free sector within it.
@@ -62,7 +90,7 @@ fn encode(sequence: u64, key: &[u8], value: &[u8]) -> Vec<u8> {
 type Record = (u64, Vec<u8>, Vec<u8>, u64);
 
 /// Read the record at `sector`: sequence, key, value and sectors used.
-fn decode(disk: &mut impl Disk, sector: u64, end: u64) -> Option<Record> {
+fn decode(disk: &mut (impl Disk + ?Sized), sector: u64, end: u64) -> Option<Record> {
     let mut data = alloc::vec![0; SECTOR];
     if sector >= end || !disk.read(sector, &mut data) {
         return None;
@@ -95,7 +123,7 @@ fn decode(disk: &mut impl Disk, sector: u64, end: u64) -> Option<Record> {
 }
 
 impl Store {
-    pub fn open(disk: &mut impl Disk) -> Self {
+    pub fn open(disk: &mut (impl Disk + ?Sized)) -> Self {
         let half_size = disk.sectors() / 2;
         let replay = |disk: &mut _, half: u64| {
             let start = half * half_size;
@@ -140,7 +168,7 @@ impl Store {
 
     /// Persist a value; an empty one deletes the key. False if it does not fit
     /// or the disk failed, in which case the old value is still current.
-    pub fn put(&mut self, disk: &mut impl Disk, key: &[u8], value: &[u8]) -> bool {
+    pub fn put(&mut self, disk: &mut (impl Disk + ?Sized), key: &[u8], value: &[u8]) -> bool {
         if key.is_empty() || key.len() + value.len() > MAX_RECORD {
             return false;
         }
@@ -168,7 +196,7 @@ impl Store {
 
     /// Rewrite live values into the other half. Its first record is written
     /// last: until then replay finds nothing there and keeps using this half.
-    fn compact(&mut self, disk: &mut impl Disk) -> bool {
+    fn compact(&mut self, disk: &mut (impl Disk + ?Sized)) -> bool {
         let half_size = disk.sectors() / 2;
         let (half, mut next, mut sequence) = (1 - self.half, 0, self.sequence);
         let mut first = None;
@@ -231,6 +259,15 @@ mod tests {
             }
             true
         }
+    }
+
+    #[test]
+    fn works_in_memory() {
+        let mut disk = RamDisk(alloc::vec![0; 64 * SECTOR]);
+        let mut store = Store::open(&mut disk);
+        assert!(store.put(&mut disk, b"key", b"value"));
+        assert_eq!(Store::open(&mut disk).get(b"key"), Some(&b"value"[..]));
+        assert!(!disk.read(64, &mut [0; SECTOR]) && !disk.write(64, &[0; SECTOR]));
     }
 
     fn disk(sectors: usize) -> Ram {
