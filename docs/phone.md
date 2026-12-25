@@ -1,6 +1,6 @@
 # ROSP on a phone
 
-**It has not been started on a real phone yet.** `tests/boot/phone.py` unpacks the images as a bootloader does and starts them in QEMU with a phone's CPU, RAM layout and screen. QEMU cannot show whether a real chip behaves the same.
+**It has not been started on a real phone yet.** It has been started on a [virtual Moto G3](#the-virtual-moto-g3), by the real lk2nd bootloader. For the other phones, `tests/boot/phone.py` unpacks the images as a bootloader does and starts them in QEMU with a phone's CPU, RAM layout and screen.
 
 | Phone | How | Screen | Buttons | Touch |
 |-------|-----|--------|---------|-------|
@@ -47,6 +47,24 @@ By hand, you also need `fastboot`. Do not use `fastboot flash`: every command he
    ```
 
 If a phone's own bootloader refuses `fastboot boot`, stop: the alternative is flashing, which replaces the phone's boot image.
+
+### The virtual Moto G3
+
+[`tests/moto`](../tests/moto) adds the Moto G 2015 to QEMU: the parts of its Snapdragon 410, power chip, touch chip, USB port and storage that a bootloader and a kernel use, at their real addresses. What the real chip forbids is an error there, such as reading TrustZone's memory or using a block whose clock is off.
+
+| Command | What it shows |
+|---|---|
+| `tests/moto/run.py` | The unchanged lk2nd release recognizes the phone and starts ROSP over USB. Touch, buttons, safe start, Restart and Power off work, and ROSP does nothing forbidden |
+| `tests/moto/linux/run.sh` | The model is right as far as others can tell: mainline Linux, with its own drivers for this phone, gets power for the touch chip, finds it, and reports the same touch at the same place |
+
+It found four faults that the other tests could not see:
+
+- Regulators belong to the chip's power processor ("RPM"). ROSP wrote to them directly, which the chip refuses, so touch would not have worked. It now asks the power processor.
+- ROSP did not tell the power chip whether to restart or stay off when it lets go of the power.
+- The clock was wrong when the firmware left an offset in it.
+- What the bootloader left in the caches was not written back before ROSP used the same memory. This one came from reading the code: QEMU has no caches.
+
+What it cannot show: timing, caches, electrical behavior, and any way in which a real Moto differs from what lk2nd and Linux expect. Linux's own I2C driver runs without its copy engine there, and power and volume down are not checked with Linux.
 
 ### Touch screens
 

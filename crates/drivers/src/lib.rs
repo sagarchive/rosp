@@ -13,6 +13,7 @@ extern crate alloc;
 
 pub mod mediatek;
 pub mod qcom;
+pub mod rpm;
 pub mod touch;
 
 /// A block of 32-bit device registers, addressed by byte offset.
@@ -23,6 +24,9 @@ pub trait Registers {
     fn change(&self, offset: usize, clear: u32, set: u32) {
         self.write(offset, self.read(offset) & !clear | set);
     }
+
+    /// Finish every access before any later one, also to other devices.
+    fn fence(&self) {}
 }
 
 pub trait Clock {

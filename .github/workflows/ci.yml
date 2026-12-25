@@ -65,6 +65,34 @@ jobs:
             build/release
             build/screenshots
           if-no-files-found: ignore
+  # The real bootloader starts ROSP on a virtual Moto G3.
+  moto:
+    needs: boot
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/moto/emulator-*
+            build/moto/lk2nd-msm8916.img
+          key: moto-${{ hashFiles('tests/moto/emulator.sh', 'tests/moto/*.c', 'tests/moto/*.inc', 'tests/moto/*.patch') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: rosp
+          path: build
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends device-tree-compiler ninja-build flex bison \
+            python3-venv pkg-config libglib2.0-dev libpixman-1-dev libfdt-dev
+      - run: tests/moto/emulator.sh
+      - run: tests/moto/run.py build/moto-screens
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: moto
+          path: build/moto-screens
+          if-no-files-found: ignore
   android:
     runs-on: ubuntu-24.04
     steps:

@@ -96,11 +96,13 @@ impl<R: Registers, C: Clock> PowerBus<R, C> {
         Ok((state & 1 != 0, state & 2 != 0))
     }
 
-    /// Turn on a linear regulator. The voltage is left as it is: a wrong one
-    /// could damage what it feeds.
-    pub fn enable_regulator(&self, number: u32) -> Result<()> {
-        let control = 0x1_4046 + (number - 1) * 0x100;
-        self.write(control, self.read(control)? | 0x80)
+    /// Choose what happens when the line that holds the phone's power is let
+    /// go: start again, or stay off.
+    pub fn on_release(&self, restart: bool) -> Result<()> {
+        self.write(0x85B, 0)?;
+        self.clock.sleep(300); // until the power chip stops watching the line
+        self.write(0x85A, if restart { 7 } else { 4 })?;
+        self.write(0x85B, 0x80)
     }
 }
 
@@ -287,7 +289,7 @@ pub(crate) mod tests {
         writable: bool,
     }
 
-    /// Channel 5 is the power button's peripheral, channel 9 regulator 16.
+    /// Channel 5 is the power button's peripheral, channel 9 another one.
     const CHANNELS: [(usize, u32); 2] = [(5, 0x008), (9, 0x14F)];
 
     impl Registers for Arbiter {
@@ -340,14 +342,16 @@ pub(crate) mod tests {
             writable,
         };
         chip.borrow_mut().insert(0x810, 0b10);
-        chip.borrow_mut().insert(0x1_4F46, 0x01);
         let bus = PowerBus::new(&core, bank(true), bank(false), Ticks::default());
         assert_eq!(bus.buttons(), Ok((false, true)));
-        assert_eq!(bus.enable_regulator(16), Ok(()));
-        assert_eq!(chip.borrow()[&0x1_4F46], 0x81);
-        assert_eq!(chip.borrow().len(), 2, "touched another register");
-        // A regulator without a channel, and a register that does not answer.
-        assert_eq!(bus.enable_regulator(2), Err(Fault::Unsupported));
+        for (restart, how) in [(false, 4), (true, 7)] {
+            assert_eq!(bus.on_release(restart), Ok(()));
+            let chip = chip.borrow();
+            assert_eq!((chip[&0x85A], chip[&0x85B]), (how, 0x80));
+            assert_eq!(chip.len(), 3, "touched another register");
+        }
+        // A peripheral without a channel, and a register that does not answer.
+        assert_eq!(bus.write(0x1_4046, 1), Err(Fault::Unsupported));
         assert_eq!(bus.read(0x811), Err(Fault::Status(3)));
     }
 

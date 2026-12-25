@@ -8,6 +8,7 @@ use alloc::{boxed::Box, vec::Vec};
 use rosp_drivers::{
     Button, Buttons, Clock, Fault, Registers, mediatek,
     qcom::{self, Pins, PowerBus, Qup},
+    rpm::PowerProcessor,
     touch::{self, Kind, Touch},
 };
 use rosp_kcore::fdt::{Device, Tree};
@@ -18,6 +19,9 @@ impl Registers for Mmio {
     }
     fn write(&self, offset: usize, value: u32) {
         Mmio::write(*self, offset, value);
+    }
+    fn fence(&self) {
+        arch::fence();
     }
 }
 
@@ -62,6 +66,28 @@ fn registers(tree: &Tree, compatible: &str, index: usize) -> Option<Mmio> {
     Some(unsafe { Mmio::new(at) })
 }
 
+/// Memory the main processor shares with the others of a Snapdragon.
+pub fn shared_memory(tree: &Tree) -> Option<(u64, u64)> {
+    tree.find("qcom,smem").next()?.reg.first().copied()
+}
+
+/// Registers of the bus to a Qualcomm power chip.
+pub fn power_chip(tree: &Tree) -> Option<[Mmio; 3]> {
+    let [core, channels, observer] = [0, 1, 2].map(|i| registers(tree, "qcom,spmi-pmic-arb", i));
+    Some([core?, channels?, observer?])
+}
+
+fn power_bus([core, channels, observer]: [Mmio; 3]) -> PowerBus<Mmio, Timer> {
+    PowerBus::new(&core, channels, observer, Timer)
+}
+
+/// Tell a Qualcomm power chip what to do when its line is let go.
+pub fn prepare_release(chip: Option<[Mmio; 3]>, restart: bool) {
+    if let Some(Err(fault)) = chip.map(|chip| power_bus(chip).on_release(restart)) {
+        log!("power chip: {fault:?}");
+    }
+}
+
 impl Phone {
     pub fn find(tree: &Tree, screen: Option<(u32, u32)>) -> Self {
         let mut phone = Phone::default();
@@ -80,10 +106,8 @@ impl Phone {
     }
 
     fn qualcomm(&mut self, tree: &Tree, screen: (u32, u32)) -> Option<()> {
-        const ARBITER: &str = "qcom,spmi-pmic-arb";
         let pins = Pins(registers(tree, "qcom,msm8916-pinctrl", 0)?);
-        let [core, channels, observer] = [0, 1, 2].map(|i| registers(tree, ARBITER, i));
-        let power = Box::new(PowerBus::new(&core?, channels?, observer?, Timer));
+        let power = Box::new(power_bus(power_chip(tree)?));
         // lk2nd adds the exact panel to the entry of the phone it runs on.
         let phones = tree.devices.iter().filter(|d| d.own.contains_key("model"));
         let model = phones.into_iter().find(|d| d.compatible.len() > 1);
@@ -104,8 +128,9 @@ impl Phone {
             pins.input(pin);
         }
         if let Some(model) = model {
+            supply_touch(tree, model);
             let clocks = registers(tree, "qcom,gcc-msm8916", 0);
-            match clocks.map(|clocks| start_touch(model, clocks, &pins, &power, screen)) {
+            match clocks.map(|clocks| start_touch(model, clocks, &pins, screen)) {
                 Some(Ok(touch)) => self.touch = Some(touch),
                 Some(Err(fault)) => log!("touch screen: {fault:?}"),
                 None => {}
@@ -202,22 +227,38 @@ impl Phone {
     }
 }
 
-/// Power the touch chip as this model wires it, and look for it.
+/// Turn on the regulators of the touch chip. If this fails, the chip may still
+/// have power: some bootloaders leave it on.
+fn supply_touch(tree: &Tree, model: &Device) {
+    let open = || {
+        let memory = registers(tree, "qcom,smem", 0).ok_or(Fault::Unsupported)?;
+        let doorbell = registers(tree, "qcom,msm8916-apcs-kpss-global", 0);
+        PowerProcessor::open(memory, doorbell.ok_or(Fault::Unsupported)?, Timer)
+    };
+    let list = model.own.get("regulators").map_or(&[][..], |v| &v[..]);
+    let mut processor = match open() {
+        Ok(processor) => processor,
+        Err(fault) => return log!("power processor: {fault:?}"),
+    };
+    for [number, microvolts] in list.as_chunks::<2>().0 {
+        match processor.enable_regulator(*number, *microvolts) {
+            Ok(()) => log!("regulator {number}: {} mV", microvolts / 1000),
+            Err(fault) => log!("regulator {number}: {fault:?}"),
+        }
+    }
+}
+
+/// Connect the touch chip as this model wires it, and look for it.
 fn start_touch(
     model: &Device,
     clocks: Mmio,
     pins: &Pins<Mmio>,
-    power: &PowerBus<Mmio, Timer>,
     screen: (u32, u32),
 ) -> Result<(Qup<Mmio, Timer>, Touch), Fault> {
     let list = |name: &str| model.own.get(name).map_or(&[][..], |v| &v[..]);
     let [bus, engine, data, clock, function] = *list("i2c") else {
         return Err(Fault::Unsupported);
     };
-    for number in list("regulators") {
-        log!("touch screen: regulator {number} on");
-        power.enable_regulator(*number)?;
-    }
     if let [pin] = *list("power-pin") {
         log!("touch screen: power through pin {pin}");
         pins.output(pin, true);

@@ -35,5 +35,5 @@ Every subsystem in the project scope, checked against the code on 25 December 20
 | Route | Status |
 |-------|--------|
 | As an app on 64-bit ARM Android 7 or newer | Works in tests; see `android/`. Uses ROSP's runtime, framework and launcher. Android provides the kernel, display and touch |
-| [As the operating system](phone.md) on some Snapdragon phones | Starts in QEMU with a phone's memory layout, and shows the launcher. Used there with buttons only. Not tried on a real phone |
+| [As the operating system](phone.md) on some Snapdragon phones | The real lk2nd bootloader starts it on a [virtual Moto G3](phone.md#the-virtual-moto-g3), where touch, buttons, restart and power off work. Not tried on a real phone |
 | Replacing Android on "any phone" | Not possible with ROSP's kernel: touch, radios and power differ between models. See the [other routes](phone.md#routes-to-any-phone) |

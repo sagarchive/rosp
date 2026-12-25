@@ -61,7 +61,8 @@
 	// adds the exact panel to `compatible` of its entry, which selects it.
 	//   i2c: controller address and number, data and clock pin, pin function
 	//   touch: pairs of chip (1 Synaptics, 2 FocalTech, 3 Goodix) and address
-	//   regulators: linear regulators of the power chip to turn on
+	//   regulators: pairs of linear regulator of the power chip and the lowest
+	//     voltage in microvolts that Linux allows it on this phone
 	//   reset-pin: pin and the level that resets the chip
 	phones {
 		moto-g-2015 {
@@ -69,7 +70,7 @@
 			rosp,model;
 			rosp,i2c = <0x78b6000 2 6 7 3>;
 			rosp,touch = <1 0x20>;
-			rosp,regulators = <6 16>;
+			rosp,regulators = <6 1800000 16 3100000>;
 			rosp,power-pin = <114>;
 		};
 		moto-e-2015 {
@@ -77,28 +78,28 @@
 			rosp,model;
 			rosp,i2c = <0x78b6000 2 6 7 3>;
 			rosp,touch = <1 0x20>;
-			rosp,regulators = <6 16>;
+			rosp,regulators = <6 1800000 16 3100000>;
 		};
 		moto-g4-play {
 			compatible = "motorola,harpia-panel";
 			rosp,model;
 			rosp,i2c = <0x78b6000 2 6 7 3>;
 			rosp,touch = <1 0x20>;
-			rosp,regulators = <6 16>;
+			rosp,regulators = <6 1800000 16 3100000>;
 		};
 		moto-g5-plus {
 			compatible = "motorola,potter-panel";
 			rosp,model;
 			rosp,i2c = <0x78b7000 3 10 11 2>;
 			rosp,touch = <1 0x20>;
-			rosp,regulators = <6 22>;
+			rosp,regulators = <6 1800000 22 2800000>;
 		};
 		moto-g6 {
 			compatible = "motorola,ali-panel";
 			rosp,model;
 			rosp,i2c = <0x78b7000 3 10 11 2>;
 			rosp,touch = <2 0x38>;
-			rosp,regulators = <6 10>;
+			rosp,regulators = <6 1800000 10 2850000>;
 			rosp,reset-pin = <64 0>;
 		};
 		redmi-4a {
@@ -106,7 +107,7 @@
 			rosp,model;
 			rosp,i2c = <0x78b7000 3 10 11 3>;
 			rosp,touch = <2 0x38 3 0x5d>;
-			rosp,regulators = <5 10>;
+			rosp,regulators = <5 1800000 10 2800000>;
 			rosp,reset-pin = <64 0>;
 		};
 		redmi-5a {
@@ -114,7 +115,7 @@
 			rosp,model;
 			rosp,i2c = <0x78b7000 3 10 11 3>;
 			rosp,touch = <2 0x38 3 0x5d>;
-			rosp,regulators = <5 10>;
+			rosp,regulators = <5 1800000 10 2800000>;
 			rosp,reset-pin = <64 0>;
 		};
 		redmi-3s {
@@ -122,7 +123,7 @@
 			rosp,model;
 			rosp,i2c = <0x78b7000 3 10 11 3>;
 			rosp,touch = <2 0x3e>;
-			rosp,regulators = <5 10>;
+			rosp,regulators = <5 1800000 10 2800000>;
 			rosp,reset-pin = <64 0>;
 		};
 		redmi-note-4 {
@@ -130,7 +131,7 @@
 			rosp,model;
 			rosp,i2c = <0x78b7000 3 10 11 2>;
 			rosp,touch = <2 0x38>;
-			rosp,regulators = <6 10>;
+			rosp,regulators = <6 1800000 10 2850000>;
 			rosp,reset-pin = <64 0>;
 		};
 		mi-a1 {
@@ -138,7 +139,7 @@
 			rosp,model;
 			rosp,i2c = <0x78b7000 3 10 11 2>;
 			rosp,touch = <2 0x38>;
-			rosp,regulators = <6 10>;
+			rosp,regulators = <6 1800000 10 2850000>;
 			rosp,reset-pin = <64 0>;
 		};
 		mi-a2-lite {
@@ -146,7 +147,7 @@
 			rosp,model;
 			rosp,i2c = <0x78b7000 3 10 11 2>;
 			rosp,touch = <2 0x38>;
-			rosp,regulators = <6 10>;
+			rosp,regulators = <6 1800000 10 2850000>;
 			rosp,reset-pin = <64 0>;
 		};
 		redmi-5-plus {
@@ -154,7 +155,7 @@
 			rosp,model;
 			rosp,i2c = <0x78b7000 3 10 11 2>;
 			rosp,touch = <1 0x20>;
-			rosp,regulators = <6 10>;
+			rosp,regulators = <6 1800000 10 2850000>;
 		};
 	};
 
@@ -167,6 +168,11 @@
 		restart@4ab000 {
 			compatible = "qcom,pshold";
 			reg = <0x4ab000 4>;
+		};
+		// Memory through which the processors of the chip talk to each other.
+		shared-memory@86300000 {
+			compatible = "qcom,smem";
+			reg = <0x86300000 0x100000>;
 		};
 		pinctrl@1000000 {
 			compatible = "qcom,msm8916-pinctrl";
@@ -186,6 +192,11 @@
 			reg = <0xb000000 0x1000>, <0xb002000 0x1000>;
 			interrupt-controller;
 			#interrupt-cells = <3>;
+		};
+		// Has the register that interrupts the other processors.
+		mailbox@b011000 {
+			compatible = "qcom,msm8916-apcs-kpss-global";
+			reg = <0xb011000 0x1000>;
 		};
 		watchdog@b017000 {
 			compatible = "qcom,kpss-wdt";

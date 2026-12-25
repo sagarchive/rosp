@@ -167,6 +167,8 @@ pub struct Layout<'a> {
     /// The file loaded with the kernel.
     pub initrd: Option<(u64, u64)>,
     pub screen: Option<(u64, u64)>,
+    /// RAM that other processors of the chip write to.
+    pub shared: Option<(u64, u64)>,
 }
 
 /// Replace the boot map with one that has only what `layout` names: code is
@@ -200,6 +202,9 @@ pub fn map_kernel(frames: &mut Frames, layout: &Layout) -> Result<(), Error> {
     }
     if let Some((at, size)) = layout.screen {
         map(at, at + size, UNCACHED)?;
+    }
+    if let Some((at, size)) = layout.shared {
+        map(at, at + size, DEVICE)?;
     }
     let bounds = [
         &raw const __text_end,
@@ -405,6 +410,17 @@ impl Space {
         self.flush();
         walk(self.root, 0, frames);
     }
+}
+
+/// Write what the caches hold of this memory back to it, and forget it. For
+/// memory that a bootloader wrote and the kernel does not map as cached.
+pub fn flush(physical: u64, size: u64) {
+    let line = 4 << (sysreg!("ctr_el0") >> 16 & 15);
+    for at in (physical & !(line - 1)..physical + size).step_by(line as usize) {
+        // SAFETY: changes nothing that a program can see in mapped memory.
+        unsafe { asm!("dc civac, {}", in(reg) virt(at), options(nostack)) };
+    }
+    barrier();
 }
 
 /// Push a freshly written code page out of the data cache, so that instruction

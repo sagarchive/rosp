@@ -1,0 +1,71 @@
+diff --git a/hw/arm/meson.build b/hw/arm/meson.build
+index 68245d3..7841197 100644
+--- a/hw/arm/meson.build
++++ b/hw/arm/meson.build
+@@ -1,5 +1,6 @@
+ arm_ss = ss.source_set()
+ arm_ss.add(files('boot.c'), fdt)
++arm_ss.add(files('moto_g3.c'), pixman)
+ arm_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('virt.c'))
+ arm_ss.add(when: 'CONFIG_ACPI', if_true: files('virt-acpi-build.c'))
+ arm_ss.add(when: 'CONFIG_DIGIC', if_true: files('digic_boards.c'))
+diff --git a/target/arm/helper.c b/target/arm/helper.c
+index df1646d..d46afe6 100644
+--- a/target/arm/helper.c
++++ b/target/arm/helper.c
+@@ -2673,7 +2673,8 @@ static void gt_recalc_timer(ARMCPU *cpu, int timeridx)
+              * If that would overflow, then again we set up the next interrupt
+              * for "as far in the future as possible" for the code below.
+              */
+-            if (uadd64_overflow(gt->cval, offset, &nexttick)) {
++            if (uadd64_overflow(count, gt->cval - (count - offset),
++                                &nexttick)) {
+                 nexttick = UINT64_MAX;
+             }
+         }
+diff --git a/target/arm/internals.h b/target/arm/internals.h
+index 8342f46..acd7bb7 100644
+--- a/target/arm/internals.h
++++ b/target/arm/internals.h
+@@ -325,6 +325,7 @@ static inline void arm_handle_psci_call(ARMCPU *cpu)
+ bool arm_is_psci_call(ARMCPU *cpu, int excp_type);
+ /* Actually handle a PSCI call */
+ void arm_handle_psci_call(ARMCPU *cpu);
++extern void (*arm_secure_monitor)(ARMCPU *cpu);
+ #endif
+ 
+ /**
+diff --git a/target/arm/tcg/psci.c b/target/arm/tcg/psci.c
+index 6c1239b..4c038fd 100644
+--- a/target/arm/tcg/psci.c
++++ b/target/arm/tcg/psci.c
+@@ -53,8 +53,15 @@ bool arm_is_psci_call(ARMCPU *cpu, int excp_type)
+     return true;
+ }
+ 
++/* A board's own firmware, instead of PSCI. */
++void (*arm_secure_monitor)(ARMCPU *cpu);
++
+ void arm_handle_psci_call(ARMCPU *cpu)
+ {
++    if (arm_secure_monitor) {
++        arm_secure_monitor(cpu);
++        return;
++    }
+     /*
+      * This function partially implements the logic for dispatching Power State
+      * Coordination Interface (PSCI) calls (as described in ARM DEN 0022D.b),
+diff --git a/tests/meson.build b/tests/meson.build
+index 9996a29..9c7725f 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -76,9 +76,6 @@ endif
+ 
+ subdir('decode')
+ 
+-if 'CONFIG_TCG' in config_all
+-  subdir('fp')
+-endif
+ 
+ subdir('plugin')
+ subdir('unit')

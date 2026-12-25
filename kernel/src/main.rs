@@ -75,9 +75,11 @@ fn device_tree(at: u64) -> alloc::vec::Vec<u8> {
         unsafe { virt(at).cast::<u32>().add(i).read_volatile() }
     };
     assert!(at != 0 && at.is_multiple_of(4), "no device tree");
+    mm::flush(at, 8); // the bootloader may have left it in the cache only
     assert!(u32::from_be(word(0)) == 0xd00d_feed, "no device tree");
     let size = (u32::from_be(word(1)) as usize).min(2 << 20);
     // Bootloaders do not round the size to whole words.
+    mm::flush(at, size as u64);
     let mut tree: alloc::vec::Vec<u8> = (0..size.div_ceil(4))
         .flat_map(|i| word(i).to_ne_bytes())
         .collect();
@@ -126,7 +128,10 @@ fn mediatek_screen(tree: &Tree) -> Option<Framebuffer> {
 fn power(tree: &Tree) -> Option<Power> {
     if let Some(line) = tree.find("qcom,pshold").next().and_then(|d| d.reg.first()) {
         // SAFETY: a register the device tree described.
-        return Some(Power::Hold(unsafe { Mmio::new(line.0) }));
+        return Some(Power::Hold(
+            unsafe { Mmio::new(line.0) },
+            phone::power_chip(tree),
+        ));
     }
     let psci = ["arm,psci-1.0", "arm,psci-0.2"]
         .into_iter()
@@ -143,6 +148,7 @@ fn power(tree: &Tree) -> Option<Power> {
 extern "C" fn kernel_main(tree: u64, loaded: u64) {
     // SAFETY: first thing the kernel does.
     unsafe { mm::start(loaded) };
+    arch::start_clock();
     let blob = device_tree(tree);
     let tree = Tree::parse(&blob).expect("device tree");
     if let Some(uart) = tree.find("arm,pl011").next() {
@@ -153,6 +159,9 @@ extern "C" fn kernel_main(tree: u64, loaded: u64) {
     // SAFETY: the bootloader says it is showing this memory.
     let screen = description.and_then(|d| unsafe { Screen::new(d) });
     if let Some(screen) = screen {
+        // Nothing of the bootloader's picture may land on ours later.
+        let (at, size) = screen.memory();
+        mm::flush(at, size);
         screen::start(screen);
     }
     log!("ROSP kernel {} starting", env!("CARGO_PKG_VERSION"));
@@ -199,6 +208,7 @@ extern "C" fn kernel_main(tree: u64, loaded: u64) {
         devices: tree.memory.iter().map(|m| m.0).min().unwrap_or(0),
         initrd: tree.initrd,
         screen: screen.map(|s| s.memory()),
+        shared: phone::shared_memory(&tree),
     };
     mm::map_kernel(&mut frames, &layout).expect("kernel map");
     // SAFETY: mapped just now, and kept out of `frames`.

@@ -359,9 +359,8 @@ def buttons(out):
         phone.wait_for(r"ready after")
         log = phone.text()
         assert "phone: motorola,osprey-panel-boe, motorola,osprey-panel" in log
-        # The regulators of the touch screen went on, and nothing else changed.
-        for channel in (3, 9):
-            assert phone.memory(CHANNELS + 0x8000 * channel + 0x10, 1) == b"\x80"
+        # RAM is no power processor. The rest of the wiring still gets set up.
+        assert "power processor: Unsupported" in log
         assert phone.memory(PINS + 114 * 0x1000, 8) == struct.pack("<2I", 0x200, 2)
         assert phone.memory(PINS + 6 * 0x1000, 4) == struct.pack("<I", 3 << 2)
         # RAM is not a clock that starts, so there is no touch screen here.
@@ -435,7 +434,9 @@ def main(out):
             assert phone.memory(WATCHDOG + 8, 4) == bytes(4), "the watchdog is still running"
             # Memory of the phone's firmware: never written, and unreachable.
             assert not any(phone.memory(*FIRMWARE)), "wrote to firmware memory"
-            inside = range(FIRMWARE[0], sum(FIRMWARE), 0x100000)
+            # Except the part through which processors talk to each other.
+            inside = [*range(FIRMWARE[0], sum(FIRMWARE), 0x100000)]
+            inside.remove(0x86300000)
             assert not any(map(phone.mapped, [*inside, 0x81800000, 0xB0000000]))
             assert phone.mapped(0x93000000) and phone.mapped(SCREEN)
             at, image = phone.image

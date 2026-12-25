@@ -2,6 +2,7 @@
 //! turning the machine off.
 
 use crate::mm::virt;
+use crate::phone;
 use core::arch::{asm, global_asm};
 use core::fmt::{self, Write};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -294,6 +295,21 @@ impl Gic {
 /// Virtual timer interrupt and frequency, set once from the device tree.
 static TIMER_IRQ: AtomicU32 = AtomicU32::new(0);
 static FREQUENCY: AtomicU64 = AtomicU64::new(1);
+/// What the counter showed when the kernel started. Firmware may leave it at
+/// any value, also one that is about to wrap around.
+static START: AtomicU64 = AtomicU64::new(0);
+
+/// Time counts from here.
+pub fn start_clock() {
+    START.store(sysreg!("cntvct_el0"), Ordering::Relaxed);
+}
+
+/// Time since the start, in units of `1 / per_second`.
+fn elapsed(per_second: u128) -> u64 {
+    let ticks = sysreg!("cntvct_el0").wrapping_sub(START.load(Ordering::Relaxed));
+    let frequency = FREQUENCY.load(Ordering::Relaxed);
+    (ticks as u128 * per_second / frequency as u128) as u64
+}
 
 /// `fallback` is the frequency for firmware that did not set the register.
 pub fn set_timer(interrupt: u32, fallback: Option<u32>) {
@@ -311,19 +327,23 @@ pub fn timer_interrupt() -> u32 {
 
 /// Microseconds since some moment before the kernel started.
 pub fn micros() -> u64 {
-    let frequency = FREQUENCY.load(Ordering::Relaxed);
-    (sysreg!("cntvct_el0") as u128 * 1_000_000 / frequency as u128) as u64
+    elapsed(1_000_000)
 }
 
 pub fn millis() -> u64 {
-    let frequency = FREQUENCY.load(Ordering::Relaxed);
-    (sysreg!("cntvct_el0") as u128 * 1000 / frequency as u128) as u64
+    elapsed(1000)
 }
 
 /// Interrupt again in `ms` milliseconds.
 pub fn arm_timer(ms: u64) {
     sysreg!("cntv_tval_el0" = FREQUENCY.load(Ordering::Relaxed) * ms / 1000);
     sysreg!("cntv_ctl_el0" = 1u64);
+}
+
+/// Finish every access to memory and devices before any later one.
+pub fn fence() {
+    // SAFETY: a barrier only waits.
+    unsafe { asm!("dsb sy", options(nostack)) }
 }
 
 /// Sleep until an interrupt is pending. They stay masked: the caller claims
@@ -339,9 +359,9 @@ pub enum Power {
     /// PSCI firmware, called with `hvc` or `smc`.
     Hvc,
     Smc,
-    /// Qualcomm: letting go of this line cuts the power. Depending on how the
-    /// bootloader set up the power chip, the phone may start again.
-    Hold(Mmio),
+    /// Qualcomm: the power chip acts when this line is let go. The registers
+    /// that reach the power chip say how it acts.
+    Hold(Mmio, Option<[Mmio; 3]>),
 }
 
 struct PowerCell(core::cell::UnsafeCell<Power>);
@@ -356,13 +376,14 @@ pub fn set_power(power: Power) {
     unsafe { *POWER.0.get() = power };
 }
 
+const SYSTEM_OFF: u64 = 0x8400_0008;
+const SYSTEM_RESET: u64 = 0x8400_0009;
+
 pub fn power_off() -> ! {
-    const SYSTEM_OFF: u64 = 0x8400_0008;
     firmware(SYSTEM_OFF)
 }
 
 pub fn restart() -> ! {
-    const SYSTEM_RESET: u64 = 0x8400_0009;
     firmware(SYSTEM_RESET)
 }
 
@@ -379,7 +400,10 @@ fn firmware(function: u64) -> ! {
         Power::Smc => unsafe {
             asm!("smc #0", inout("x0") function => _, clobber_abi("C"), options(nostack));
         },
-        Power::Hold(line) => line.write(0, 0),
+        Power::Hold(line, chip) => {
+            phone::prepare_release(chip, function == SYSTEM_RESET);
+            line.write(0, 0);
+        }
     }
     loop {
         wait();

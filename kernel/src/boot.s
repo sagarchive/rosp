@@ -27,6 +27,10 @@ _start:
     and     x2, x2, #~0x1fffff
     adrp    x3, __bss_start
     sub     x3, x3, x1
+    mov     x8, x2                  // the bootloader had no reason to keep
+    ldr     x9, =__image_size       // this place out of the caches
+    add     x9, x9, x2
+    bl      flush
     add     x4, x1, x3
     add     x5, x2, x3
 2:  ldp     x6, x7, [x4, #-16]!
@@ -79,6 +83,9 @@ _start:
     msr     elr_el2, x1
     eret
 3:
+    adrp    x8, __bss_start
+    adrp    x9, __image_end
+    bl      flush
     adrp    x1, __bss_start
     add     x1, x1, :lo12:__bss_start
     adrp    x2, __bss_end
@@ -138,17 +145,9 @@ _start:
 
     // Those writes went past the caches: drop anything stale in them.
     dsb     sy
-    mrs     x3, ctr_el0
-    ubfx    x3, x3, #16, #4
-    mov     x4, #4
-    lsl     x3, x4, x3
-    adrp    x2, __bss_start
-    adrp    x4, __image_end
-1:  dc      ivac, x2
-    add     x2, x2, x3
-    cmp     x2, x4
-    b.lo    1b
-    dsb     sy
+    adrp    x8, __bss_start
+    adrp    x9, __image_end
+    bl      flush
 
     ldr     x3, =0x44ff00           // 0 device, 1 write-back, 2 uncached
     msr     mair_el1, x3
@@ -193,6 +192,20 @@ high:
 halt:
     wfe
     b       halt
+
+// Write back and forget what the caches hold from x8 to x9. Changes x8, x10
+// and x11.
+flush:
+    mrs     x10, ctr_el0
+    ubfx    x10, x10, #16, #4
+    mov     x11, #4
+    lsl     x10, x11, x10
+1:  dc      civac, x8
+    add     x8, x8, x10
+    cmp     x8, x9
+    b.lo    1b
+    dsb     sy
+    ret
 
 .macro vector kind
     .balign 0x80
