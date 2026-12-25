@@ -1,0 +1,13 @@
+[package]
+name = "rosp-framework"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rosp-apk-format = { path = "../formats/apk-format" }
+rosp-contracts = { path = "../contracts" }
+rosp-dalvik = { path = "../runtime/dalvik" }
+rosp-ui = { path = "../ui" }
+
+[dev-dependencies]
+png = "0.17"
