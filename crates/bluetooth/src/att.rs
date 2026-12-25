@@ -284,9 +284,11 @@ impl Client {
             }),
             Request::Subscribe { value, .. } => {
                 // Format 1: pairs of handle and 16-bit UUID.
-                let found = (data[0] == 0x05 && data.u8_at(1) == Some(1))
-                    .then(|| data[2..].as_chunks::<4>().0)
-                    .unwrap_or_default()
+                let pairs = match data {
+                    [0x05, 1, pairs @ ..] => pairs.as_chunks::<4>().0,
+                    _ => &[],
+                };
+                let found = pairs
                     .iter()
                     .find(|d| d.u16_at(2) == Some(CLIENT_CONFIG))
                     .and_then(|d| d.u16_at(0));

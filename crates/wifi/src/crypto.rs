@@ -43,8 +43,8 @@ impl Keys {
         let (low, high) = (a.0.min(b.0), a.0.max(b.0));
         let (first, second) = (a.1.min(b.1), a.1.max(b.1));
         let mut out = [0u8; 60];
-        for (i, block) in out.chunks_exact_mut(20).enumerate() {
-            block.copy_from_slice(&hmac_sha1(
+        for (i, block) in out.as_chunks_mut::<20>().0.iter_mut().enumerate() {
+            *block = hmac_sha1(
                 psk,
                 &[
                     b"Pairwise key expansion\0",
@@ -54,7 +54,7 @@ impl Keys {
                     second,
                     &[i as u8],
                 ],
-            ));
+            );
         }
         let part = |at: usize| core::array::from_fn(|i| out[at + i]);
         Keys {

@@ -25,12 +25,12 @@ fn joins_and_exchanges_data() {
         !frame.windows(4).any(|w| w == b"ping"),
         "encrypted on the air"
     );
-    air.to_ap(frame);
+    air.transmit(frame);
     assert_eq!(air.ap.inbox, [b"ping"]);
 
     for group in [false, true] {
         let frame = air.ap.data(b"pong", group);
-        air.to_station(frame);
+        air.deliver(frame);
         let Some(Event::Data(ethernet)) = air.events.pop() else {
             panic!("no data");
         };
@@ -57,14 +57,14 @@ fn repeated_message_3_is_answered_without_reinstalling_the_key() {
     let mut air = connected();
     for i in 0..3 {
         let frame = air.station.protect(&Air::ethernet(b"data")).unwrap();
-        air.to_ap(frame);
+        air.transmit(frame);
         assert_eq!(air.ap.last_pn, i + 1);
         air.ap.connected = false;
         let repeat = air.ap.message_3();
-        air.to_station(repeat.clone());
+        air.deliver(repeat.clone());
         assert!(air.ap.connected, "message 4 was sent again");
         air.ap.connected = false;
-        air.to_station(repeat); // an attacker's copy of an old one
+        air.deliver(repeat); // an attacker's copy of an old one
         assert!(!air.ap.connected);
     }
     assert!(air.events.is_empty());
@@ -74,13 +74,13 @@ fn repeated_message_3_is_answered_without_reinstalling_the_key() {
 fn replayed_and_altered_data_is_dropped() {
     let mut air = connected();
     let frame = air.ap.data(b"once", false);
-    air.to_station(frame.clone());
+    air.deliver(frame.clone());
     assert_eq!(air.events.len(), 1);
-    air.to_station(frame.clone());
+    air.deliver(frame.clone());
     let mut altered = air.ap.data(b"twice", false);
     let last = altered.len() - 1;
     altered[last] ^= 1;
-    air.to_station(altered);
+    air.deliver(altered);
     assert_eq!(air.events.len(), 1);
     // Unencrypted data is refused once connected.
     let clear = [
@@ -88,7 +88,7 @@ fn replayed_and_altered_data_is_dropped() {
         b"\xAA\xAA\x03\0\0\0\x08\0hi",
     ]
     .concat();
-    air.to_station(clear);
+    air.deliver(clear);
     assert_eq!(air.events.len(), 1);
 }
 
@@ -107,8 +107,8 @@ fn forged_beacon_is_detected() {
     real[1] += 4;
     air.ap.rsn = real;
     let auth = air.station.join(&network, PASSPHRASE, [1; 32]).unwrap();
-    for frame in air.to_ap(auth) {
-        air.to_station(frame);
+    for frame in air.transmit(auth) {
+        air.deliver(frame);
     }
     assert_eq!(
         air.events,
@@ -151,7 +151,7 @@ fn deauthentication_ends_the_session() {
         &[3, 0],
     ]
     .concat();
-    air.to_station(bye);
+    air.deliver(bye);
     assert_eq!(air.events, [Event::Disconnected(3)]);
     assert!(!air.station.is_connected());
 }
@@ -193,7 +193,7 @@ fn write_capture() {
         ];
         packet.extend(format!("station payload {i}...").bytes().take(20));
         let frame = air.station.protect(&Air::ethernet(&packet)).unwrap();
-        air.to_ap(frame);
+        air.transmit(frame);
     }
     let mut pcap = Vec::new();
     for v in [0xA1B2_C3D4u32, 0x0004_0002, 0, 0, 65535, 105] {

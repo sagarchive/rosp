@@ -166,14 +166,14 @@ impl Air {
 
     /// Deliver a frame to the station, and carry the conversation on until
     /// neither side has more to say.
-    pub fn to_station(&mut self, frame: Vec<u8>) {
+    pub fn deliver(&mut self, frame: Vec<u8>) {
         let mut queue = vec![frame];
         while !queue.is_empty() {
             let frame = queue.remove(0);
             self.capture.push(frame.clone());
             for event in self.station.receive(&frame) {
                 if let Event::Transmit(frame) = &event {
-                    queue.extend(self.to_ap(frame.clone()));
+                    queue.extend(self.transmit(frame.clone()));
                 } else {
                     self.events.push(event);
                 }
@@ -181,7 +181,7 @@ impl Air {
         }
     }
 
-    pub fn to_ap(&mut self, frame: Vec<u8>) -> Vec<Vec<u8>> {
+    pub fn transmit(&mut self, frame: Vec<u8>) -> Vec<Vec<u8>> {
         self.capture.push(frame.clone());
         self.ap.receive(&frame)
     }
@@ -189,13 +189,13 @@ impl Air {
     /// Scan, join and run the handshake.
     pub fn connect(&mut self) {
         let beacon = self.ap.beacon();
-        self.to_station(beacon);
+        self.deliver(beacon);
         let Some(Event::Found(network)) = self.events.pop() else {
             panic!("no network found");
         };
         let auth = self.station.join(&network, PASSPHRASE, [0x53; 32]).unwrap();
-        for frame in self.to_ap(auth) {
-            self.to_station(frame);
+        for frame in self.transmit(auth) {
+            self.deliver(frame);
         }
     }
 
