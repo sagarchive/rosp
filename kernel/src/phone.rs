@@ -236,7 +236,7 @@ fn start_touch(
     let bus = Qup::new(unsafe { Mmio::new(bus as u64) }, Timer);
     let mut last = Fault::Unsupported;
     // Some models were built with chips from different makers.
-    for chip in list("touch").chunks_exact(2) {
+    for chip in list("touch").as_chunks::<2>().0 {
         let kind = match chip[0] {
             1 => Kind::Synaptics,
             2 => Kind::FocalTech,

@@ -164,7 +164,9 @@ impl System {
             return false;
         };
         running.targets = words
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .take(window::MAX_TARGETS)
             .filter_map(|r| {
                 let [x, y] = [r[0].clamp(0, width), r[1].clamp(0, height)];
