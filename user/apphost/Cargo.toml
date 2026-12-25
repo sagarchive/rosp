@@ -1,0 +1,11 @@
+[package]
+name = "apphost"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rosp-rt = { path = "../rt" }
+rosp-dalvik = { path = "../../crates/runtime/dalvik" }
+rosp-dex-format = { path = "../../crates/formats/dex-format" }
+rosp-framework = { path = "../../crates/framework" }
+rosp-ui = { path = "../../crates/ui" }

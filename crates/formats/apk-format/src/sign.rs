@@ -248,3 +248,8 @@ fn certificate_key(cert: &[u8]) -> Result<&[u8]> {
     }
     Ok(der(tbs)?.whole)
 }
+
+/// SHA-256 of a byte string.
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    Sha256::digest(data).into()
+}

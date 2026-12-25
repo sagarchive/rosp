@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["rt", "system", "apphost", "selftest"]
+
+[profile.release]
+panic = "abort"
+strip = true
+
+[profile.dev]
+panic = "abort"

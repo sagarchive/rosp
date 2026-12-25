@@ -13,3 +13,22 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+  boot:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add clippy && rustup target add aarch64-unknown-none-softfloat
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-arm ipxe-qemu
+      - run: cargo clippy --release --locked -- -D warnings
+        working-directory: kernel
+      - run: cargo clippy --release --locked -- -D warnings
+        working-directory: user
+      - run: tools/build.sh && tools/build.sh test
+      - run: tests/boot/boot.py test
+      - run: tests/boot/boot.py ui build/screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: build/screenshots
+          if-no-files-found: ignore

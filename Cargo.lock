@@ -314,6 +314,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mkimage"
+version = "0.1.0"
+dependencies = [
+ "rosp-apk-format",
+]
+
+[[package]]
 name = "num-bigint-dig"
 version = "0.8.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -477,6 +484,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosp-abi"
+version = "0.1.0"
+
+[[package]]
 name = "rosp-apk-format"
 version = "0.1.0"
 dependencies = [
@@ -519,6 +530,10 @@ dependencies = [
  "rosp-dalvik",
  "rosp-ui",
 ]
+
+[[package]]
+name = "rosp-kcore"
+version = "0.1.0"
 
 [[package]]
 name = "rosp-ui"

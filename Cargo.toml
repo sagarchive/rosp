@@ -1,14 +1,17 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/abi",
     "crates/contracts",
     "crates/formats/dex-format",
     "crates/formats/apk-format",
     "crates/framework",
+    "crates/kcore",
     "crates/runtime/dalvik",
     "crates/ui",
     "tools/dex-inspect",
     "tools/apk-inspect",
+    "tools/mkimage",
 ]
 # Bare-metal targets, built separately; see docs/architecture.md.
 exclude = ["kernel", "user"]

@@ -1,0 +1,9 @@
+[package]
+name = "system"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rosp-rt = { path = "../rt" }
+rosp-apk-format = { path = "../../crates/formats/apk-format" }
+rosp-ui = { path = "../../crates/ui" }

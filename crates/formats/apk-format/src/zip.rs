@@ -97,7 +97,7 @@ impl<'a> Zip<'a> {
         self.entry(name).map(|e| self.read_entry(e)).transpose()
     }
 
-    pub fn read_entry(&self, entry: &Entry) -> Result<Vec<u8>> {
+    fn raw(&self, entry: &Entry) -> Result<&'a [u8]> {
         let at = entry.local_header_offset as usize;
         let files = &self.data[..self.central_dir];
         let head = window(files, at, LOCAL_SIZE)?;
@@ -109,7 +109,20 @@ impl<'a> Zip<'a> {
             return Err(invalid("local_header", "name differs from the directory"));
         }
         let start = at + LOCAL_SIZE + name_len + u16_at(head, 28)? as usize;
-        let raw = window(files, start, entry.compressed_size as usize)?;
+        window(files, start, entry.compressed_size as usize)
+    }
+
+    /// Borrow the bytes of an entry that is stored uncompressed, without
+    /// checking its CRC.
+    pub fn stored(&self, entry: &Entry) -> Result<&'a [u8]> {
+        if entry.method != 0 || entry.compressed_size != entry.uncompressed_size {
+            return Err(invalid("entry", "is compressed"));
+        }
+        self.raw(entry)
+    }
+
+    pub fn read_entry(&self, entry: &Entry) -> Result<Vec<u8>> {
+        let raw = self.raw(entry)?;
         let size = entry.uncompressed_size as usize;
         if size > MAX_ENTRY {
             return Err(invalid("uncompressed_size", "entry is too large"));

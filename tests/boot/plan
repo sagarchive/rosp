@@ -1,0 +1,14 @@
+0 10900 bin/selftest exit
+0 10901 bin/selftest isolation
+fault 10902 bin/selftest read-kernel
+fault 10902 bin/selftest read-null
+fault 10902 bin/selftest write-text
+fault 10902 bin/selftest run-data
+fault 10902 bin/selftest float
+fault 10902 bin/selftest deep
+0 10903 bin/selftest hog
+killed 10904 bin/selftest spin
+0 10905 bin/selftest fuzz
+0 10906 bin/selftest network
+0 10907 bin/selftest revoked
+0 10908 bin/apphost coretest.dex Lorg/rosp/coretest/Main;
