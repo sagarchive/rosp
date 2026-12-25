@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/abi",
+    "crates/bluetooth",
     "crates/contracts",
     "crates/formats/dex-format",
     "crates/formats/apk-format",
@@ -9,6 +10,7 @@ members = [
     "crates/kcore",
     "crates/runtime/dalvik",
     "crates/ui",
+    "crates/wifi",
     "tools/dex-inspect",
     "tools/apk-inspect",
     "tools/mkimage",

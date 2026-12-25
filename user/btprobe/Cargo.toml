@@ -1,0 +1,8 @@
+[package]
+name = "btprobe"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rosp-bluetooth = { path = "../../crates/bluetooth" }
+rosp-rt = { path = "../rt" }

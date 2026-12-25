@@ -12,3 +12,4 @@ killed 10904 bin/selftest spin
 0 10906 bin/selftest network
 0 10907 bin/selftest revoked
 0 10908 bin/apphost coretest.dex Lorg/rosp/coretest/Main;
+0 10909 bin/btprobe radio

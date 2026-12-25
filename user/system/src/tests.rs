@@ -31,7 +31,7 @@ pub fn run(system: &mut System, plan: &str) -> i32 {
             "killed" => EXIT_KILLED,
             code => code.parse().unwrap_or(0),
         };
-        let network = arg == "network" || arg == "revoked";
+        let network = ["network", "revoked", "radio"].contains(&arg);
         let _ = set_network(uid, network);
         let code = run_one(system, program, uid, arg, expected == EXIT_KILLED);
         let _ = set_network(uid, false);

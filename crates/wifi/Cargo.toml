@@ -1,0 +1,11 @@
+[package]
+name = "rosp-wifi"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+aes = "0.8"
+ccm = { version = "0.5", default-features = false, features = ["alloc"] }
+hmac = { version = "0.12", default-features = false }
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha1 = { version = "0.10", default-features = false, features = ["force-soft"] }

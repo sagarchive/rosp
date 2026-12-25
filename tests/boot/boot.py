@@ -4,7 +4,7 @@
     tests/boot/boot.py test      run the in-OS tests of build/test
     tests/boot/boot.py ui DIR    tap through build/release, saving screenshots
 
-Needs only QEMU and the Python standard library.
+Needs QEMU, and for `test` also `pip install bumble`.
 """
 
 import http.server
@@ -147,6 +147,9 @@ class Page(http.server.BaseHTTPRequestHandler):
 def test():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 18099), Page)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    sensor = subprocess.Popen([sys.executable, os.path.join(ROOT, "tests/radio/bluetooth.py")],
+                              stdout=subprocess.PIPE, text=True)
+    assert sensor.stdout.readline() == "sensor ready\n", "needs: pip install bumble"
     machine = Machine("test")
     machine.start()
     try:
@@ -154,6 +157,7 @@ def test():
         machine.qemu.wait(30)  # the kernel powers the machine off
     finally:
         machine.stop()
+        sensor.terminate()
         log = machine.text()
         print(log)
     assert re.search(r"^\[test\] \d+ passed, 0 failed", log, re.M), "in-OS tests failed"
@@ -164,6 +168,12 @@ def test():
     start = log.index(expected[:20])
     assert log[start:].startswith(expected), "coretest output differs from the JVM"
     print("coretest matches the JVM, line for line")
+
+    # What an independent Bluetooth stack saw and what ROSP read from it.
+    assert "peer wrote b'hello from ROSP'" in sensor.stdout.read()
+    for line in ("battery [87]%", "long value 400 bytes, intact: true", "disconnected"):
+        assert "bluetooth: " + line in log, line
+    print("bluetooth works against Bumble")
 
 
 def ui(out):

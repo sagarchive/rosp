@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["rt", "system", "apphost", "selftest"]
+members = ["rt", "system", "apphost", "selftest", "btprobe"]
 
 [profile.release]
 panic = "abort"

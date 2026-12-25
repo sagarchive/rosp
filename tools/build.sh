@@ -25,7 +25,7 @@ for apk in tests/fixtures/apps/*.apk; do
 done
 if [ "$mode" = test ]; then
     files+=("bin/selftest=$bin/selftest" "etc/tests=tests/boot/plan"
-        "coretest.dex=tests/fixtures/apps/coretest.dex")
+        "bin/btprobe=$bin/btprobe" "coretest.dex=tests/fixtures/apps/coretest.dex")
 fi
 hash=$(cargo run -q --release --locked -p mkimage -- "$out/system.img" "${files[@]}")
 ROSP_IMAGE_SHA256=$hash bare kernel
