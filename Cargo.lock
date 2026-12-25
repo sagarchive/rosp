@@ -386,6 +386,15 @@ name = "rosp-contracts"
 version = "0.1.0"
 
 [[package]]
+name = "rosp-dalvik"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rosp-contracts",
+ "rosp-dex-format",
+]
+
+[[package]]
 name = "rosp-dex-format"
 version = "0.1.0"
 dependencies = [

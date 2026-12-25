@@ -4,6 +4,7 @@ members = [
     "crates/contracts",
     "crates/formats/dex-format",
     "crates/formats/apk-format",
+    "crates/runtime/dalvik",
     "tools/dex-inspect",
     "tools/apk-inspect",
 ]

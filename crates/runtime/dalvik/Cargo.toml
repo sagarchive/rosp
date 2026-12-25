@@ -1,0 +1,9 @@
+[package]
+name = "rosp-dalvik"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+libm = "0.2"
+rosp-contracts = { path = "../../contracts" }
+rosp-dex-format = { path = "../../formats/dex-format" }

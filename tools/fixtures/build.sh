@@ -51,5 +51,5 @@ build counter rsa --v3-signing-enabled true
 compile coretest ""
 cp "$work/coretest/classes.dex" "$out/coretest.dex"
 # Reference output from the JVM.
-java -Xss512k -cp "$work/coretest/classes" org.rosp.coretest.Main > "$out/coretest.expected"
+java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Xss512k -cp "$work/coretest/classes" org.rosp.coretest.Main > "$out/coretest.expected"
 ls -l "$out"
