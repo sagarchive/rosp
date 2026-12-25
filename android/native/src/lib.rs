@@ -185,3 +185,10 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 /// never called because panics abort.
 #[unsafe(no_mangle)]
 extern "C" fn rust_eh_personality() {}
+
+/// The same, for code that would clean up and keep unwinding.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+extern "C" fn _Unwind_Resume() -> ! {
+    memory::abort()
+}

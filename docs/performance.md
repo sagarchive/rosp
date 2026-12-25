@@ -38,9 +38,13 @@ What changed: common integer operations skip the generic dispatch, step counting
 
 ## Builds
 
-| Step | Time |
-|------|------|
-| Rebuild images, nothing changed | under 1 s |
-| Rebuild after an app changed | under 1 s, because the kernel is sealed after linking instead of recompiled |
+On two cores, with dependencies already built:
 
-CI caches compiled code between runs.
+| Change | `tools/build.sh all` | `tools/build.sh quick` |
+|--------|------|------|
+| Nothing | under 1 s | under 1 s |
+| An app | under 1 s | under 1 s |
+| The kernel | 5 s | 5 s |
+| The runtime | 21-24 s | 7 s |
+
+An app change is fast because the kernel is sealed with the image's hash after linking, instead of being recompiled. `quick` skips whole-program optimization, which makes the runtime slower (up to 30% in `apps/bench`). CI caches compiled code between runs.

@@ -4,6 +4,7 @@
 #   tools/build.sh          build/release: the bundled apps
 #   tools/build.sh test     build/test: also the boot tests, which run instead
 #   tools/build.sh all      both
+#   tools/build.sh quick    build/release, optimized less: rebuilds about 3x faster
 #
 # Without rustup's AArch64 target, build the core library from source; see
 # docs/architecture.md.
@@ -17,7 +18,11 @@ bare() { # directory
 case ${1:-release} in
 release | test) modes=("${1:-release}") ;;
 all) modes=(release test) ;;
-*) sed -n '2,7s/^# \?//p' "$0" >&2; exit 2 ;;
+quick)
+    modes=(release)
+    export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+    ;;
+*) sed -n '2,8s/^# \?//p' "$0" >&2; exit 2 ;;
 esac
 
 # Independent of each other, so build them side by side.
